@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.0
+// @version      5.0.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1089,15 +1089,18 @@
     if (!q('.chrome-id-boss')) { foraDoJogoDesde ??= Date.now(); if (Date.now() - foraDoJogoDesde > 10 * 60e3) motivos.push('fora do jogo há 10 min'); } else foraDoJogoDesde = null;
     const parado = q('.chrome-id-boss') && !energiaZerada() && !descansando() && Date.now() - ultimoProgresso > 15 * 60e3;
     if (parado) motivos.push('15 min sem caçar');
+    // bug do jogo: membro no grupo, mas o botão de teleporte/entrar na caçada não aparece. F5 resolve.
+    const membroParado = q('.chrome-id-boss') && emGrupo() && !souLider() && !cacando() && !noBoss && !comprando && !janelaBoss() && !energiaZerada() && !descansando();
+    if (membroParado) { membroParadoDesde ??= Date.now(); if (Date.now() - membroParadoDesde > 4 * 60e3) motivos.push('no grupo há 4 min sem entrar na caçada'); } else membroParadoDesde = null;
     if (!motivos.length) return;
     LS.set('ultimoReload', Date.now());
-    console.log('[uoAuto] recarregando: ' + motivos.join(', '));
+    log('recarregando: ' + motivos.join(', '));
     location.reload();
   }, 30e3);
-  let carregandoDesde = null, foraDoJogoDesde = null;
+  let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.0,
+    version: 5.01,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
