@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.4
+// @version      5.0.5
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -83,7 +83,8 @@
     const recs = f.criaturas.filter(c => DIFS.indexOf(c.dif) <= di).map(c => c.rec);
     return recs.length ? Math.max(...recs) + ((cfg.penalidadeDif || {})[dif] || 0) + (cfg.ajusteMorte || 0) : null;
   };
-  const familiaDoMonstro = nome => Object.keys(BESTIARIO).find(k => BESTIARIO[k].criaturas.some(c => c.nome.toLowerCase() === String(nome).toLowerCase()));
+  const semArtigo = n => String(n || '').trim().replace(/^(a|an|the|um|uma|o)\s+/i, '').toLowerCase();
+  const familiaDoMonstro = nome => Object.keys(BESTIARIO).find(k => BESTIARIO[k].criaturas.some(c => semArtigo(c.nome) === semArtigo(nome)));
 
   // Melhor caçada própria para o nível: maior nível recomendado <= nível + margem
   const melhorCaca = (nivel) => {
@@ -496,7 +497,7 @@
   };
   const ehGuilda = nome => !!nome && guilda().membros.some(m => m.toLowerCase() === String(nome).trim().toLowerCase());
   const criaturasMissao = () => cfg.focarMissoes ? guilda().missoes.filter(m => !m.feita).flatMap(m => m.criaturas) : [];
-  const ehMissao = monstro => !!monstro && criaturasMissao().some(c => c.toLowerCase() === String(monstro).toLowerCase());
+  const ehMissao = monstro => !!monstro && criaturasMissao().some(c => semArtigo(c) === semArtigo(monstro));
 
   // Sou o líder do grupo? (na janela do grupo o líder tem ★ logo depois do nome)
   const souLider = () => {
@@ -744,7 +745,7 @@
     const dentro = !!q('[data-boss-meu-dano]') || !!q('[data-boss-sair]') || !!q('[data-boss-saindo]');
     if (dentro) { if (!noBoss) log('na arena do boss'); noBoss = true; return true; }
     const entrar = q('[data-boss-entrar]');
-    if (!entrar || tentBoss >= 6) return noBoss;
+    if (!entrar || tentBoss >= 6) return false; // fora da arena: se estava no boss, ele acabou (antes ficava parado até hh:58)
     tentBoss++;
     entrar.click(); await sleep(1200);
     const tk = q('[data-boss-tickets-entrar]');
@@ -1104,7 +1105,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.04,
+    version: 5.05,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
