@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.1
+// @version      5.0.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -51,6 +51,7 @@
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
     intervaloTroca: 3,
+    armaDoPersonagem: {},   // ex.: { Elentari: 'fencing' } — fixa a skill de arma do guerreiro (senão usa a mais alta)
     nivelProtecao: 10,      // abaixo deste nível, só entra em grupos até a dificuldade abaixo (mesmo de amigos)
     difMaxProtegido: 'medio',      // minutos mínimos entre duas trocas de personagem
     amigosSemLimite: true,  // entra no grupo dos amigos mesmo acima do nível
@@ -597,7 +598,8 @@
     for (let guarda = 0; guarda < 80; guarda++) {
       const pts = saldo('Skill'); let feito = false;
       for (const [ref, alvo] of plano.skill) {
-        const arma = ref === '@arma' ? cards().filter(c => c.tipo === 'skill' && ['swords', 'macing', 'fencing'].includes(c.id)).sort((a, b) => b.valor - a.valor)[0] : null;
+        const fixa = (cfg.armaDoPersonagem || {})[nomePersonagem()];
+        const arma = ref === '@arma' ? (fixa ? acha('skill', fixa) : cards().filter(c => c.tipo === 'skill' && ['swords', 'macing', 'fencing'].includes(c.id)).sort((a, b) => b.valor - a.valor)[0]) : null;
         const c = arma || acha('skill', ref); if (!c || c.valor >= Math.min(alvo, c.teto)) continue;
         if (c.custo > pts) break; // espera juntar pontos para a prioridade atual
         feito = await comprar(c); break;
@@ -1100,7 +1102,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.01,
+    version: 5.02,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
