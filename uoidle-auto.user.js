@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.3
+// @version      5.0.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -854,6 +854,7 @@
       if (g) {
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
+        LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, t: Date.now() });
         log(`pediu grupo de ${g.lider}${g.daGuilda ? ' (guilda)' : g.amigo ? ' (amigo)' : ''}${g.missao ? ' [missão]' : ''}: ${g.monstro}/${g.dif} rec ${g.rec ?? '?'} (${g.n}/${g.lim})`);
         return;
       }
@@ -995,7 +996,8 @@
         LS.set('t.missaoCheck', Date.now()); // checa no máximo a cada 2 min (abrir janelas a cada 5 s travava a tela)
         await abrirCaca(); await abrirGrupo();
         const ehLiderGuilda = nome === cfg.liderGuilda || !guilda().membros.includes(cfg.liderGuilda);
-        if (ehLiderGuilda && !cacaAtualEhMissao()) {
+        const ug = LS.get('ultimoGrupo', {}); const grupoDeMissao = emGrupo() && ug.missao && ug.lider !== nome && Date.now() - ug.t < 4 * 36e5;
+        if (ehLiderGuilda && !grupoDeMissao && !cacaAtualEhMissao()) { // já está num grupo de missão de outro jogador: fica
           const alvo = melhorCaca(nivelPersonagem() || 1);
           if (alvo?.missao) {
             LS.set('t.missaoTroca', Date.now());
@@ -1102,7 +1104,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.03,
+    version: 5.04,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
