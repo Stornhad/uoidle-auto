@@ -1,0 +1,16 @@
+# UO Idle — Auto
+
+Userscript (Tampermonkey) para o [UO Idle](https://uoidle.com/jogar).
+
+## Instalar / atualizar
+Abra o link abaixo com o Tampermonkey instalado e clique em **Install** (ou **Update**):
+
+https://raw.githubusercontent.com/Stornhad/uoidle-auto/main/uoidle-auto.user.js
+
+O Tampermonkey verifica atualizações sozinho (`@updateURL`).
+
+## Comandos úteis (console da aba do jogo)
+- `__uoAuto.version` — versão em uso
+- `__uoAuto.xp()` — XP/h por caçada (melhores primeiro); `__uoAuto.xp('Stornhad')` filtra por personagem
+- `copy(__uoAuto.logs.slice(-40).join('\n'))` — copia o log recente
+- `__uoAuto.set({ chave: valor })` — muda uma configuração
