@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.2
+// @version      5.0.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -984,7 +984,7 @@
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
       // estoque dos workers enche em 12 h: se passaram 8 h sem coletar e não estou em grupo, vou coletar
-      if (cfg.coletarWorkers && !emGrupo() && Date.now() - LS.get('t.coleta', 0) > 8 * 36e5) { await sairDaCacaEsperar(); await coletarWorkers(); return; }
+      if (cfg.coletarWorkers && !temVip() && !emGrupo() && Date.now() - LS.get('t.coleta', 0) > 8 * 36e5) { LS.set('t.coleta', Date.now()); await sairDaCacaEsperar(); await coletarWorkers(); return; } // com VIP a coleta é automática (antes isto travava a conta VIP fora de grupo)
       if (cfg.distribuirPontos && nome) {
         const nv = nivelPersonagem(), k = 'nivelPontos.' + nome;
         if (nv && (LS.get(k, 0) !== nv || Date.now() - LS.get('t.pontos.' + nome, 0) > 6 * 36e5)) { LS.set(k, nv); LS.set('t.pontos.' + nome, Date.now()); await distribuirPontos(); return; }
@@ -1102,7 +1102,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.02,
+    version: 5.03,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
