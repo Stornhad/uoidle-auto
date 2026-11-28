@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.16
+// @version      5.1.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -50,6 +50,8 @@
     pesoLimpeza: 0.92,     // acima do que o reabastecimento enche (85%), senão os dois brigam
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
+    meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
+    juntarMeus: true,
     intervaloTroca: 3,
     armaDoPersonagem: {},   // ex.: { Elentari: 'fencing' } — fixa a skill de arma do guerreiro (senão usa a mais alta)
     nivelProtecao: 10,      // abaixo deste nível, só entra em grupos até a dificuldade abaixo (mesmo de amigos)
@@ -529,6 +531,9 @@
     return qa('.hunt-trio-nome').some(n => ehMissao(n.innerText.trim()) || famMissao.has(familiaDoMonstro(n.innerText.trim())));
   };
 
+  const ehMeu = n => (cfg.meus || []).some(a => a.toLowerCase() === String(n || '').trim().toLowerCase());
+  const rankMeu = n => { const i = (cfg.meus || []).findIndex(a => a.toLowerCase() === String(n || '').trim().toLowerCase()); return i < 0 ? 99 : i; };
+  const temMeuNoGrupo = () => { const p = q('.party-sair')?.closest('[class*=gump]')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
   const temAmigoNoGrupo = () => { const p = q('.party-sair')?.closest('[class*=gump]')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
 
   // =====================================================================
@@ -801,16 +806,17 @@
       const botao = [...c.querySelectorAll('button')].find(b => !b.disabled);
       const tagCard = c.querySelector('[data-lfg-guilda]')?.getAttribute('data-lfg-guilda');
       const daGuilda = cfg.guildaPrioridade && (ehGuilda(lider) || (!!tagCard && tagCard === guilda().tag));
-      const amigo = ehAmigo(lider) || daGuilda;
+      const meu = cfg.juntarMeus && ehMeu(lider);
+      const amigo = ehAmigo(lider) || daGuilda || meu;
       const missao = ehMissao(monstro) || (!!fam && criaturasMissao().some(cr => familiaDoMonstro(cr) === fam));
-      return { lider, n, lim, dif, monstro, rec, botao, amigo, daGuilda, missao };
+      return { lider, n, lim, dif, monstro, rec, botao, amigo, daGuilda, missao, meu };
     }).filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
       && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3));
     // prioriza: amigos/guilda; depois caçada de missão da guilda; depois mais perto do seu nível; depois mais gente
-    cards.sort((a, b) => (b.amigo - a.amigo) || (b.missao - a.missao) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n);
+    cards.sort((a, b) => (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n);
     return cards[0];
   };
 
@@ -878,7 +884,7 @@
         pedidoPendente = { lider: g.lider, t: Date.now() };
         LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, t: Date.now() });
         LS.set('cacaDoScript', { fam: familiaDoMonstro(g.monstro) || g.monstro, nome: nomePersonagem(), t: Date.now() });
-        log(`pediu grupo de ${g.lider}${g.daGuilda ? ' (guilda)' : g.amigo ? ' (amigo)' : ''}${g.missao ? ' [missão]' : ''}: ${g.monstro}/${g.dif} rec ${g.rec ?? '?'} (${g.n}/${g.lim})`);
+        log(`pediu grupo de ${g.lider}${g.meu ? ' (meu personagem)' : g.daGuilda ? ' (guilda)' : g.amigo ? ' (amigo)' : ''}${g.missao ? ' [missão]' : ''}: ${g.monstro}/${g.dif} rec ${g.rec ?? '?'} (${g.n}/${g.lim})`);
         return;
       }
       falhas = cfg.tentativasAntesDeAbrir; // nenhum serve: abre o próprio já
@@ -1028,11 +1034,12 @@
         // caçada que VOCÊ abriu à mão: o script respeita por 2 h (não troca para a missão)
         const famAtual = qa('.hunt-trio-nome').map(n => familiaDoMonstro(n.innerText.trim())).find(Boolean);
         const cs = LS.get('cacaDoScript', {});
-        if (famAtual && !(cs.nome === nome && cs.fam === famAtual) && !(LS.get('manual', {}).nome === nome && LS.get('manual', {}).fam === famAtual)) {
+        if (famAtual && (souLider() || !emGrupo()) && !(cs.nome === nome && cs.fam === famAtual) && !(LS.get('manual', {}).nome === nome && LS.get('manual', {}).fam === famAtual)) {
           LS.set('manual', { nome, fam: famAtual, ate: Date.now() + 2 * 36e5 }); log(`caçada aberta à mão (${famAtual}): mantenho por 2 h`);
         }
         const man = LS.get('manual', {}); const respeitarManual = man.nome === nome && man.fam === famAtual && Date.now() < man.ate;
-        if (ehLiderGuilda && !grupoDeMissao && !respeitarManual && !cacaAtualEhMissao()) { // já está num grupo de missão de outro jogador: fica
+        const comMeu = cfg.juntarMeus && temMeuNoGrupo() && !souLider(); // junto com outro personagem meu que lidera: sigo ele
+        if (ehLiderGuilda && !grupoDeMissao && !respeitarManual && !comMeu && !cacaAtualEhMissao()) { // já está num grupo de missão de outro jogador: fica
           const alvo = melhorCaca(nivelPersonagem() || 1);
           if (alvo?.missao) {
             LS.set('t.missaoTroca', Date.now());
@@ -1045,7 +1052,7 @@
           }
         }
         // membro da guilda num grupo de fora, e o líder da guilda tem grupo público: vai para o grupo dele
-        if (!ehLiderGuilda && !temAmigoNoGrupo()) {
+        if (!ehLiderGuilda && !temAmigoNoGrupo() && !(cfg.juntarMeus && temMeuNoGrupo())) {
           q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
           const card = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === liderMissoes());
           const botao = card && [...card.querySelectorAll('button')].find(b => !b.disabled);
@@ -1059,6 +1066,26 @@
             [...(c2?.querySelectorAll('button') || [])].find(b => !b.disabled)?.click();
             pedidoPendente = { lider: liderMissoes(), t: Date.now() }; return;
           }
+        }
+      }
+      // Juntar meus personagens: se outro personagem meu (de prioridade maior, ou qualquer um se estou no grupo de um estranho) puxa um grupo público, vou para o dele
+      if (cfg.juntarMeus && cacando() && !temMeuNoGrupo() && Date.now() - LS.get('t.juntarMeus', 0) > 2 * 60e3) {
+        LS.set('t.juntarMeus', Date.now());
+        await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
+        const lider = souLider() || !emGrupo();
+        const alvo = qa('.hunt-lfg-card').map(c => ({ c, lider: c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim(), vagas: (c.querySelector('.hunt-lfg-vagas')?.innerText || '0/6').split('/').map(Number) }))
+          .filter(x => x.lider && x.lider !== nome && ehMeu(x.lider) && x.vagas[0] < x.vagas[1] && [...x.c.querySelectorAll('button')].some(b => !b.disabled))
+          .sort((a, b) => rankMeu(a.lider) - rankMeu(b.lider))
+          .find(x => !lider || rankMeu(x.lider) < rankMeu(nome));
+        q('.hunt-aba[data-hunt-aba=mobs]')?.click();
+        if (alvo) {
+          log(`juntando meus personagens: indo para o grupo de ${alvo.lider}`);
+          await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); }
+          await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
+          const c2 = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === alvo.lider);
+          [...(c2?.querySelectorAll('button') || [])].find(b => !b.disabled)?.click();
+          LS.set('ultimoGrupo', { lider: alvo.lider, missao: false, t: Date.now() });
+          pedidoPendente = { lider: alvo.lider, t: Date.now() }; return;
         }
       }
       // Líder de grupo vazio e há grupo público de alguém da guilda: junta-se a ele (desempate pelo nome evita os dois saírem)
@@ -1139,7 +1166,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.16,
+    version: 5.2,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
