@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.13
+// @version      5.0.14
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1017,6 +1017,7 @@
       if (cfg.focarMissoes && !cfg.cacaFixa && cacando() && Date.now() - LS.get('t.missaoTroca', 0) > 10 * 60e3 && Date.now() - LS.get('t.missaoCheck', 0) > 2 * 60e3) {
         LS.set('t.missaoCheck', Date.now()); // checa no máximo a cada 2 min (abrir janelas a cada 5 s travava a tela)
         await abrirCaca(); await abrirGrupo();
+        if (!qa('.hunt-trio-nome').length) { q('[data-hunt-toggle=caca]')?.click(); await sleep(700); } // painel com os monstros da caçada atual
         const ehLiderGuilda = nome === cfg.liderGuilda || !guilda().membros.includes(cfg.liderGuilda);
         const ug = LS.get('ultimoGrupo', {}); const grupoDeMissao = emGrupo() && ug.missao && ug.lider !== nome && Date.now() - ug.t < 4 * 36e5;
         // caçada que VOCÊ abriu à mão: o script respeita por 2 h (não troca para a missão)
@@ -1133,7 +1134,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.13,
+    version: 5.14,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
