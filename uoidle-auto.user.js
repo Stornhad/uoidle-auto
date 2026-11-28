@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.6
+// @version      5.0.7
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -729,6 +729,9 @@
       }
     }
     const tp = btnTxt(/^(Teleport|Teleportar)$/); if (tp) { tp.click(); log('teleportou para o líder'); await sleep(1500); }
+    // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
+    const seguir = q('.invite-body .invite-yes') || q('button.invite-yes');
+    if (seguir && /follow|seguir|ally|aliado|tank/i.test(seguir.closest('.gump-frame')?.innerText || '')) { seguir.click(); log('confirmou quem seguir no grupo'); await sleep(1000); }
 
     // Jogo atualizado / conexão perdida -> recarrega (o script volta sozinho)
     if (cfg.recarregarSeAtualizar) {
@@ -1107,7 +1110,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.06,
+    version: 5.07,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
