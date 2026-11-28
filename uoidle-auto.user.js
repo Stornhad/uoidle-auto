@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.0
+// @version      5.2.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -46,7 +46,7 @@
     investir: [{ personagem: 'MinamotonoTame', npc: 'carpenter', alvo: 65, reserva: 15000 }],
     distribuirPontos: true, // gasta os pontos de skill/status/atributo seguindo o plano da classe
     liderGuilda: ['Stornhad', 'Elentari'], // por guilda: o primeiro desta lista que estiver na guilda do personagem lidera as missões // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
-    limparMochila: true,    // peso acima do limite: derrete metal e vende loot comum (nunca materiais nem insumos)
+    limparMochila: false,    // peso acima do limite: derrete metal e vende loot comum (nunca materiais nem insumos)
     pesoLimpeza: 0.92,     // acima do que o reabastecimento enche (85%), senão os dois brigam
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
@@ -64,6 +64,7 @@
   cfg.amigos = [...new Set([...cfg.amigos, ...DEFAULTS.amigos, 'MagoMerDin'])];
   if (cfg.pesoLimpeza === 0.8) cfg.pesoLimpeza = 0.92; // migração v5.0.6
   if (cfg.liderGuilda === 'Stornhad') cfg.liderGuilda = ['Stornhad', 'Elentari']; // migração v5.0.16
+  if (!cfg.mig521) { cfg.mig521 = true; cfg.limparMochila = false; } // v5.2.1: limpeza desligada (risco de derreter/vender item raro; hoje não vendeu nada)
   if (!cfg.mig514) { cfg.mig514 = true; cfg.tentativasAntesDeAbrir = 1; if ((cfg.abaixoMax ?? 12) === 12) cfg.abaixoMax = 8; if (Array.isArray(cfg.meus) && !cfg.meus.includes('MagoMerDin')) cfg.meus.splice(3, 0, 'MagoMerDin'); } // migração v5.1.4
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
@@ -389,7 +390,7 @@
 
   // Limpeza da mochila: derrete no Ferreiro e vende o loot comum nas lojas.
   // Nunca vende materiais de ofício nem insumos, e respeita os itens marcados com ⊘ no jogo.
-  const PROTEGIDO = /board|log|ingot|ore|leather|hide|cotton|cloth|feather|shaft|arrow|bolt|bandage|potion|pearl|moss|garlic|ginseng|mandrake|nightshade|silk|ash|wing|dust|blood|crystal|iron$|wood|reagent|ticket|scroll|artifact|artefato/i;
+  const PROTEGIDO = /rare|raro|rara|magic|mágic|epic|épic|legend|lend|unique|únic|exceptional|excepcional|set item|\+\d|board|log|ingot|ore|leather|hide|cotton|cloth|feather|shaft|arrow|bolt|bandage|potion|pearl|moss|garlic|ginseng|mandrake|nightshade|silk|ash|wing|dust|blood|crystal|iron$|wood|reagent|ticket|scroll|artifact|artefato/i;
   const limparMochila = async () => {
     if (!cfg.limparMochila) return false;
     const pz = peso(); if (!pz || pz.atual < pz.max * cfg.pesoLimpeza) return false;
@@ -1190,7 +1191,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.3,
+    version: 5.31,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
