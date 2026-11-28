@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.12
+// @version      5.0.13
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -830,6 +830,7 @@
       } else log('botão de caçada pública não encontrado, iniciando mesmo assim');
     }
     const start = q('.hunt-start'); if (start) { start.click(); await sleep(1500); }
+    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() });
     log(`abriu grupo público: ${alvo.card} / ${alvo.dif}${alvo.missao ? ' [missão da guilda]' : ''} (rec ${alvo.rec}, você ${nivel})`);
     return true;
   };
@@ -871,6 +872,7 @@
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
         LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, t: Date.now() });
+        LS.set('cacaDoScript', { fam: familiaDoMonstro(g.monstro) || g.monstro, nome: nomePersonagem(), t: Date.now() });
         log(`pediu grupo de ${g.lider}${g.daGuilda ? ' (guilda)' : g.amigo ? ' (amigo)' : ''}${g.missao ? ' [missão]' : ''}: ${g.monstro}/${g.dif} rec ${g.rec ?? '?'} (${g.n}/${g.lim})`);
         return;
       }
@@ -1017,7 +1019,14 @@
         await abrirCaca(); await abrirGrupo();
         const ehLiderGuilda = nome === cfg.liderGuilda || !guilda().membros.includes(cfg.liderGuilda);
         const ug = LS.get('ultimoGrupo', {}); const grupoDeMissao = emGrupo() && ug.missao && ug.lider !== nome && Date.now() - ug.t < 4 * 36e5;
-        if (ehLiderGuilda && !grupoDeMissao && !cacaAtualEhMissao()) { // já está num grupo de missão de outro jogador: fica
+        // caçada que VOCÊ abriu à mão: o script respeita por 2 h (não troca para a missão)
+        const famAtual = qa('.hunt-trio-nome').map(n => familiaDoMonstro(n.innerText.trim())).find(Boolean);
+        const cs = LS.get('cacaDoScript', {});
+        if (famAtual && !(cs.nome === nome && cs.fam === famAtual) && !(LS.get('manual', {}).nome === nome && LS.get('manual', {}).fam === famAtual)) {
+          LS.set('manual', { nome, fam: famAtual, ate: Date.now() + 2 * 36e5 }); log(`caçada aberta à mão (${famAtual}): mantenho por 2 h`);
+        }
+        const man = LS.get('manual', {}); const respeitarManual = man.nome === nome && man.fam === famAtual && Date.now() < man.ate;
+        if (ehLiderGuilda && !grupoDeMissao && !respeitarManual && !cacaAtualEhMissao()) { // já está num grupo de missão de outro jogador: fica
           const alvo = melhorCaca(nivelPersonagem() || 1);
           if (alvo?.missao) {
             LS.set('t.missaoTroca', Date.now());
@@ -1124,7 +1133,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.12,
+    version: 5.13,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
