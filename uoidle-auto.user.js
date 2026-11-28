@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.1.0
+// @version      5.1.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -52,6 +52,7 @@
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
+    abaixoMax: 12,          // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
     intervaloTroca: 3,
     armaDoPersonagem: {},   // ex.: { Elentari: 'fencing' } — fixa a skill de arma do guerreiro (senão usa a mais alta)
     nivelProtecao: 10,      // abaixo deste nível, só entra em grupos até a dificuldade abaixo (mesmo de amigos)
@@ -104,7 +105,7 @@
         if (!bestM || DIFS.indexOf(dif) > DIFS.indexOf(bestM.dif)) bestM = { fam, card, dif, rec, missao: true };
       }
     }
-    if (bestM) return bestM;
+    if (bestM && bestM.rec >= nivel - (cfg.abaixoMax ?? 12)) return bestM; // missão fácil demais para o nível não compensa
     let best = null;
     for (const [fam, f] of Object.entries(BESTIARIO)) {
       if (!f.card) continue;
@@ -484,7 +485,7 @@
     const dif = DIFS[+di - 1];
     const nomes = qa('.hunt-trio-nome').map(n => ({ nome: n.innerText.trim(), de: difDeTexto(n.parentElement?.querySelector('.hunt-trio-qtd')?.innerText || '') }));
     const recs = nomes.filter(n => !n.de || DIFS.indexOf(n.de) <= DIFS.indexOf(dif)).map(n => {
-      for (const f of Object.values(BESTIARIO)) { const c = f.criaturas.find(c => c.nome.toLowerCase() === n.nome.toLowerCase()); if (c) return c.rec; }
+      for (const f of Object.values(BESTIARIO)) { const c = f.criaturas.find(c => semArtigo(c.nome) === semArtigo(n.nome)); if (c) return c.rec; }
       return null; }).filter(x => x != null);
     if (!recs.length) return null;
     return Math.max(...recs) + ((cfg.penalidadeDif || {})[dif] || 0) + (cfg.ajusteMorte || 0);
@@ -813,6 +814,7 @@
     }).filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
+      && (x.meu || x.rec == null || x.rec >= nivel - (cfg.abaixoMax ?? 12)) // grupo fácil demais rende pouco (só seus personagens são exceção)
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
       && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3));
     // prioriza: amigos/guilda; depois caçada de missão da guilda; depois mais perto do seu nível; depois mais gente
@@ -1102,6 +1104,7 @@
       if (cacando() && emGrupo() && !temAmigoNoGrupo()) {
         const rec = conferirCacaAtual(), nv = nivelPersonagem();
         if (rec != null && nv && rec > nv + cfg.margemGrupo) { log(`caçada do grupo acima do nível (rec ${rec}, você ${nv}): saindo do grupo`); q('.party-sair')?.click(); await sleep(1500); return; }
+        if (rec != null && nv && rec < nv - (cfg.abaixoMax ?? 12) && !temMeuNoGrupo() && Date.now() - LS.get('t.saiuFacil', 0) > 10 * 60e3) { LS.set('t.saiuFacil', Date.now()); log(`caçada do grupo fácil demais (rec ${rec}, você ${nv}): saindo para uma do meu nível`); await sairDaCacaEsperar(); q('.party-sair')?.click(); await sleep(1500); return; }
       }
       const pertoDoBoss = (() => { const { h, m } = brt(); return HORAS_BOSS.includes((h + 1) % 24) && m >= 45; })();
       if (!janelaBoss() && !pertoDoBoss && !comprando) { comprando = true; try { if (await limparMochila()) return; } finally { comprando = false; } }
@@ -1166,7 +1169,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.2,
+    version: 5.21,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
