@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.9
+// @version      5.0.10
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -248,6 +248,15 @@
 
   // Monta a lista de compras: divide o peso livre entre os itens usados, na proporção do consumo
   const listaDeCompras = (sup) => {
+    const l = listaDeCompras0(sup), tx = taxas(), pz = peso();
+    // bandagem no fim: compra garantida (mesmo com a mochila pesada ou sem consumo medido) — é o que mantém vivo
+    if ((sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
+      const qtd = Math.min(Math.max(100, Math.round((tx.bandage || 0) * 3)), Math.floor((pz.max - pz.atual - 2) / 0.1));
+      if (qtd >= 10) l.push({ k: 'bandage', npc: 'reagents', id: 'bandage', qtd, essencial: true, atual: sup.bandage.qtd });
+    }
+    return l;
+  };
+  const listaDeCompras0 = (sup) => {
     const tx = taxas(), pz = peso(); if (!pz) return [];
     let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
     const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k));
@@ -1111,7 +1120,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.09,
+    version: 5.1,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
