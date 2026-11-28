@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.1.2
+// @version      5.1.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -202,7 +202,7 @@
   // número de membros: lê o selo do menu (funciona com o menu fechado) ou a janela do grupo
   const tamanhoGrupo = () => {
     for (const b of document.querySelectorAll('button.chrome-icon')) { const m = (b.textContent || '').replace(/\s+/g, ' ').trim().match(/^(\d+)\s*(Party|Grupo)$/); if (m) return +m[1]; }
-    const m2 = (q('.party-sair')?.closest('[class*=gump]')?.innerText || '').match(/(\d+)\s*\/\s*\d+/); return m2 ? +m2[1] : 0;
+    const m2 = (q('.party-sair')?.closest('.gump-frame')?.innerText || '').match(/(\d+)\s*\/\s*\d+/); return m2 ? +m2[1] : 0;
   };
   const emGrupo = () => !!q('.party-sair') || tamanhoGrupo() > 1;
   const energiaZerada = () => { const e = q('.chrome-id-energia-tempo'); if (!e) return false; const t = e.innerText.trim(); return /^0\s*(min|h)?$/i.test(t) || /^0\s*h\s*0\s*min$/i.test(t) || /sem energia|no energy|out of energy/i.test(t); };
@@ -446,7 +446,7 @@
   // =====================================================================
   // ROTINAS: correio, recompensa diária, Prey
   // =====================================================================
-  const fecharGump = el => el?.closest('[class*=gump]')?.querySelector('.gump-frame-close')?.click();
+  const fecharGump = el => el?.closest('.gump-frame')?.querySelector('.gump-frame-close')?.click();
   const resgatarCorreio = async () => {
     if (!(await menuItem('Social', 'Mail'))) return;
     await sleep(800);
@@ -501,7 +501,7 @@
   const lerGuilda = async () => {
     if (!q('[data-guilda-sub]') && !(await menuItem('Social', 'Guild'))) return;
     await sleep(1200);
-    const g = q('[data-guilda-sub]')?.closest('[class*=gump]'); if (!g) return;
+    const g = q('[data-guilda-sub]')?.closest('.gump-frame'); if (!g) return;
     const tag = (g.querySelector('.guilda-sigla')?.innerText || '').replace(/[\[\]\s]/g, '') || null;
     q('[data-guilda-sub="membros"]')?.click(); await sleep(800);
     const membros = qa('.guilda-membro-nome').map(e => e.innerText.trim());
@@ -521,7 +521,7 @@
 
   // Sou o líder do grupo? (na janela do grupo o líder tem ★ logo depois do nome)
   const souLider = () => {
-    const t = (q('.party-sair')?.closest('[class*=gump]')?.innerText || '').split('\n').map(x => x.trim());
+    const t = (q('.party-sair')?.closest('.gump-frame')?.innerText || '').split('\n').map(x => x.trim());
     if (!t.length || t.length < 3) return tamanhoGrupo() <= 1; // janela fechada: só sei se estou sozinho
     const i = t.indexOf(nomePersonagem()); return i >= 0 && t[i + 1] === '★';
   };
@@ -534,8 +534,8 @@
 
   const ehMeu = n => (cfg.meus || []).some(a => a.toLowerCase() === String(n || '').trim().toLowerCase());
   const rankMeu = n => { const i = (cfg.meus || []).findIndex(a => a.toLowerCase() === String(n || '').trim().toLowerCase()); return i < 0 ? 99 : i; };
-  const temMeuNoGrupo = () => { const p = q('.party-sair')?.closest('[class*=gump]')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
-  const temAmigoNoGrupo = () => { const p = q('.party-sair')?.closest('[class*=gump]')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
+  const temMeuNoGrupo = () => { const p = q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
+  const temAmigoNoGrupo = () => { const p = q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
 
   // =====================================================================
   // TROCA DE PERSONAGEM (energia zerada)
@@ -688,7 +688,7 @@
     }
     // liga cada família ao card de caçada (o card leva o nome da criatura comum)
     for (const f of Object.values(dados)) f.card = f.criaturas.filter(c => c.papel === 'comum').map(c => slug(c.nome))[0] || null;
-    q('.livro')?.closest('[class*=gump]')?.querySelector('.gump-frame-close')?.click();
+    q('.livro')?.closest('.gump-frame')?.querySelector('.gump-frame-close')?.click();
     if (Object.keys(dados).length < 10) { log('bestiário incompleto, tento de novo depois'); return false; }
     BESTIARIO = dados; localStorage.setItem(BKEY, JSON.stringify({ ts: Date.now(), dados }));
     log(`bestiário lido: ${Object.keys(dados).length} famílias`);
@@ -749,6 +749,9 @@
         b.click(); log('aceitou pedido/convite de grupo'); await sleep(500);
       }
     }
+    // a janela do grupo recolhida ("5/6 in party") esconde os nomes e a ★ do líder: deixa no modo que mostra os membros
+    const dobrar = q('.party-sair')?.closest('.gump-frame')?.querySelector('.party-dobrar[data-party-modo="strip"]');
+    if (dobrar) { dobrar.click(); await sleep(400); }
     const tp = btnTxt(/^(Teleport|Teleportar)$/); if (tp) { tp.click(); log('teleportou para o líder'); await sleep(1500); }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
     const seguir = q('.invite-body .invite-yes') || q('button.invite-yes');
@@ -1174,7 +1177,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.22,
+    version: 5.23,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
