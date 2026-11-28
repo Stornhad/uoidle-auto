@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.1
+// @version      5.2.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -415,6 +415,8 @@
             cel.click(); await sleep(600);
             const det = g.querySelector('.city-shop-detail'); const txt = det?.innerText || '';
             if (PROTEGIDO.test(txt.split('\n')[0] || '')) continue;
+            // item raro: qualquer propriedade de raridade ou bônus no detalhe (ex.: "Artifact Rarity 5") -> nunca vende nem derrete
+            if (/artifact rarity|raridade|rarity|resist|bonus|bônus|damage increase|hit chance|defense chance|lower mana|faster cast|spell damage|luck|sorte/i.test(txt)) { log(`limpeza: pulei item com propriedades (${(txt.split('\n')[0] || '').slice(0, 40)})`); continue; }
             const total = parseInt((txt.match(/(\d+)\s*in pack/i) || [])[1], 10) || 1;
             for (let k = 1; k < total && k < 200; k++) { [...det.querySelectorAll('button')].find(b => b.innerText.trim() === '+')?.click(); await sleep(40); }
             const acao = det.querySelector('.city-shop-action'); if (!acao || acao.disabled) continue;
@@ -1191,7 +1193,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.31,
+    version: 5.32,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
