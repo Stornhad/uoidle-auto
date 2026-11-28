@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.7
+// @version      5.0.8
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -255,9 +255,10 @@
     return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const qtd = Math.floor((livre * t / total) / pesoUn); return { k, npc, id, qtd, essencial, atual: sup[k]?.qtd ?? 0 }; })
       .filter(x => x.qtd >= 10);
   };
+  // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const precisaRepor = (sup, soEssencial) => {
     const tx = taxas();
-    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (!l || t <= 1) return false; if (soEssencial && !l[3]) return false; return v.pouco || v.qtd < t * 0.5; });
+    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (!l || t <= 1) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd < Math.max(5, t * 0.25))) return false; return v.pouco || v.qtd < t * 0.5; });
   };
 
   const comprar = async (npc, id, qtd) => {
@@ -1110,7 +1111,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.07,
+    version: 5.08,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
