@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.10
+// @version      5.0.11
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -988,11 +988,12 @@
       // personagem do Gauntlet: 10 min antes do boss, a conta fica com o personagem de maior nível
       { const { h, m } = brt(); const chars = LS.get('chars', []); const maior = personagemDoBoss();
         if (cfg.boss && chars.length > 1 && HORAS_BOSS.includes((h + 1) % 24) && m >= 48 && m < 57 && maior && nome && maior.nome !== nome && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
-          log(`boss chegando: trocando para ${maior.nome} (maior nível com energia)`); LS.set('antesDoBoss', nome); LS.set('forcar', maior.nome); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); return; } }
+          log(`boss chegando: trocando para ${maior.nome} (maior nível com energia)`); LS.set('antesDoBoss', { nome, ate: Date.now() + 15 * 60e3 }); LS.set('forcar', maior.nome); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); return; } }
       // depois do boss, devolve a conta para quem estava jogando antes dele (se ainda tiver energia)
-      { const antes = LS.get('antesDoBoss', null);
+      { const ab = LS.get('antesDoBoss', null); const antes = typeof ab === 'string' ? ab : ab?.nome, ate = typeof ab === 'string' ? 0 : (ab?.ate || 0);
         if (antes && antes === nome) LS.set('antesDoBoss', null);
-        else if (antes && nome && !noBoss && !janelaBoss() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
+        // só depois que o boss começou e a janela dele fechou (antes disso, "fora da janela" é o pré-boss — bug da v5.0.10)
+        else if (antes && nome && !noBoss && Date.now() > ate && !janelaBoss() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
           const z = LS.get('zerados', {})[antes]; LS.set('antesDoBoss', null);
           if (!(z > Date.now() - 6 * 36e5)) { log(`boss passou: voltando para ${antes}`); LS.set('forcar', antes); LS.set('ultimaTroca', Date.now()); await sairDaCacaEsperar(); await sairDoPersonagem(); return; }
           log(`boss passou: ${antes} está sem energia, sigo com ${nome}`);
@@ -1120,7 +1121,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.1,
+    version: 5.11,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
