@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.1.1
+// @version      5.1.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -884,7 +884,7 @@
       if (g) {
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
-        LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, t: Date.now() });
+        LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, rec: g.rec, nome: nomePersonagem(), t: Date.now() });
         LS.set('cacaDoScript', { fam: familiaDoMonstro(g.monstro) || g.monstro, nome: nomePersonagem(), t: Date.now() });
         log(`pediu grupo de ${g.lider}${g.meu ? ' (meu personagem)' : g.daGuilda ? ' (guilda)' : g.amigo ? ' (amigo)' : ''}${g.missao ? ' [missão]' : ''}: ${g.monstro}/${g.dif} rec ${g.rec ?? '?'} (${g.n}/${g.lim})`);
         return;
@@ -1100,6 +1100,11 @@
         q('.hunt-aba[data-hunt-aba=mobs]')?.click();
       }
       if (cfg.prey && cacando() && Date.now() - LS.get('t.prey.' + nome, 0) > 30 * 60e3) { LS.set('t.prey.' + nome, Date.now()); await cuidarPrey(); }
+      // grupo de estranho fácil demais (pelo rec visto ao entrar; não depende da janela de caça aberta)
+      { const ug = LS.get('ultimoGrupo', {}), nv = nivelPersonagem();
+        if (cacando() && emGrupo() && !souLider() && ug.nome === nome && ug.rec != null && nv && ug.rec < nv - (cfg.abaixoMax ?? 12) && !ehMeu(ug.lider) && !temMeuNoGrupo() && Date.now() - LS.get('t.saiuFacil', 0) > 10 * 60e3) {
+          LS.set('t.saiuFacil', Date.now()); log(`grupo de ${ug.lider} fácil demais (rec ${ug.rec}, você ${nv}): saindo para uma caçada do meu nível`);
+          await sairDaCacaEsperar(); q('.party-sair')?.click(); await sleep(1500); falhas = cfg.tentativasAntesDeAbrir; return; } }
       // no grupo de outro jogador: sai se a caçada ficou acima do nível
       if (cacando() && emGrupo() && !temAmigoNoGrupo()) {
         const rec = conferirCacaAtual(), nv = nivelPersonagem();
@@ -1169,7 +1174,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.21,
+    version: 5.22,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
