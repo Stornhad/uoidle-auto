@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.5
+// @version      5.0.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -47,7 +47,7 @@
     distribuirPontos: true, // gasta os pontos de skill/status/atributo seguindo o plano da classe
     liderGuilda: 'Stornhad', // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
     limparMochila: true,    // peso acima do limite: derrete metal e vende loot comum (nunca materiais nem insumos)
-    pesoLimpeza: 0.8,
+    pesoLimpeza: 0.92,     // acima do que o reabastecimento enche (85%), senão os dois brigam
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
     intervaloTroca: 3,
@@ -59,6 +59,7 @@
   let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
   cfg.amigos = [...new Set([...cfg.amigos, ...DEFAULTS.amigos])];
+  if (cfg.pesoLimpeza === 0.8) cfg.pesoLimpeza = 0.92; // migração v5.0.6
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
 
@@ -402,6 +403,7 @@
     }
     q('.npcs-gump .gump-frame-close')?.click();
     log(`limpeza: ${derretidos} derretidos, ${vendidos} vendidos`);
+    if (!derretidos && !vendidos) LS.set('t.limpeza', Date.now() + 3.5 * 36e5); // nada para limpar (peso é de suprimentos): só tenta de novo em 4 h
     if (estavaEmGrupo && emGrupo()) { qa('.party-tp-lider')[0]?.click(); await sleep(1500); btnTxt(/^(Teleport|Teleportar)$/)?.click(); }
     return true;
   };
@@ -1105,7 +1107,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.05,
+    version: 5.06,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
