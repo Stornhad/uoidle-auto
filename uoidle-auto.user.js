@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.1.3
+// @version      5.1.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -24,7 +24,7 @@
     margemSolo: 0,         // grupo próprio: nível recomendado máx = seu nível + margem
     margemGrupo: 10,       // grupo de outros: aceita até seu nível + margem (grupo protege)
     esperaPedido: 60,      // segundos esperando o líder aceitar
-    tentativasAntesDeAbrir: 3,
+    tentativasAntesDeAbrir: 1, // sem grupo público bom na 1ª tentativa: abre o próprio
     loot: null,            // null = padrão do jogo ao abrir grupo
     recarregarSeAtualizar: true,
     difMaxSolo: 'medio',    // dificuldade máxima ao abrir o próprio grupo
@@ -50,9 +50,9 @@
     pesoLimpeza: 0.92,     // acima do que o reabastecimento enche (85%), senão os dois brigam
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
-    meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
+    meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
-    abaixoMax: 12,          // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
+    abaixoMax: 8,           // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
     intervaloTroca: 3,
     armaDoPersonagem: {},   // ex.: { Elentari: 'fencing' } — fixa a skill de arma do guerreiro (senão usa a mais alta)
     nivelProtecao: 10,      // abaixo deste nível, só entra em grupos até a dificuldade abaixo (mesmo de amigos)
@@ -61,9 +61,10 @@
   };
   let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
-  cfg.amigos = [...new Set([...cfg.amigos, ...DEFAULTS.amigos])];
+  cfg.amigos = [...new Set([...cfg.amigos, ...DEFAULTS.amigos, 'MagoMerDin'])];
   if (cfg.pesoLimpeza === 0.8) cfg.pesoLimpeza = 0.92; // migração v5.0.6
   if (cfg.liderGuilda === 'Stornhad') cfg.liderGuilda = ['Stornhad', 'Elentari']; // migração v5.0.16
+  if (!cfg.mig514) { cfg.mig514 = true; cfg.tentativasAntesDeAbrir = 1; if ((cfg.abaixoMax ?? 12) === 12) cfg.abaixoMax = 8; if (Array.isArray(cfg.meus) && !cfg.meus.includes('MagoMerDin')) cfg.meus.splice(3, 0, 'MagoMerDin'); } // migração v5.1.4
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
 
@@ -1177,7 +1178,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.23,
+    version: 5.24,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
