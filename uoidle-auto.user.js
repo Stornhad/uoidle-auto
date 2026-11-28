@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.11
+// @version      5.0.12
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -977,6 +977,9 @@
       tentativasConexao = 0;
       if (!souDono()) { badge('outra aba já controla esta conta — esta está em espera'); return; }
       await tratarPrompts();
+      { const { h, m, s } = brt();
+        if (cfg.boss && HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 40 && cacando() && Date.now() - LS.get('t.saiuPreBoss', 0) > 10 * 60e3) {
+          const eu = personagemDoBoss(); if (!eu || eu.nome === nomePersonagem()) { LS.set('t.saiuPreBoss', Date.now()); log('boss em 20 s: saindo da caça para entrar primeiro'); await sairDaCacaEsperar(); return; } } }
       if (await cuidarBoss()) { ultimoProgresso = Date.now(); return; }
       if (noBoss) { noBoss = false; log('boss terminou'); ociosoDesde = Date.now() - 20e3; await reabastecer('depois do boss'); if (Date.now() - LS.get('t.coleta', 0) > 4 * 36e5) await coletarWorkers(); await investirOficio(); }
       if (!bestiarioPronto() && Date.now() - ultimaLeitura > 30 * 60e3) { ultimaLeitura = Date.now(); await lerBestiario(); return; }
@@ -1083,7 +1086,7 @@
     finally { ocupado = false; }
   };
 
-  let el = null;
+  let el = null, rapido = null;
   function badge(msg) {
     if (!document.body) return;
     if (!el) {
@@ -1121,11 +1124,11 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.11,
+    version: 5.12,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
-    start() { if (!timer) timer = TW.interval(tick, 5000); log('ativo'); },
-    stop() { if (timer) TW.clear(timer); timer = null; },
+    start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
+    stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
     xp: resumoXP, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), distribuirPontos, coletarWorkers, investirOficio, limparMochila,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
