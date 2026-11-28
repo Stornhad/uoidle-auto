@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.14
+// @version      5.0.15
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -489,7 +489,8 @@
   // =====================================================================
   // GUILDA: membros, sigla e missões (lido da janela da guilda a cada 2 h)
   // =====================================================================
-  const guilda = () => LS.get('guilda', { tag: null, membros: [], missoes: [], t: 0 });
+  // guilda é por personagem (Stornhad e Minamoto podem estar em guildas diferentes na mesma conta)
+  const guilda = () => LS.get('guilda.' + nomePersonagem(), { tag: null, membros: [], missoes: [], t: 0 });
   const lerGuilda = async () => {
     if (!q('[data-guilda-sub]') && !(await menuItem('Social', 'Guild'))) return;
     await sleep(1200);
@@ -503,7 +504,7 @@
       return { id: e.getAttribute('data-guilda-missao'), feita: e.classList.contains('feita'), criaturas: linha.split(':').slice(1).join(':').split(',').map(x => x.trim()).filter(Boolean) };
     });
     g.querySelector('.gump-frame-close')?.click();
-    LS.set('guilda', { tag, membros, missoes, t: Date.now() });
+    LS.set('guilda.' + nomePersonagem(), { tag, membros, missoes, t: Date.now() });
     const abertas = missoes.filter(m => !m.feita).map(m => m.id);
     log(`guilda ${tag || '?'}: ${membros.length} membros; missões abertas: ${abertas.join(', ') || 'nenhuma'}`);
   };
@@ -1012,7 +1013,7 @@
         const nv = nivelPersonagem(), k = 'nivelPontos.' + nome;
         if (nv && (LS.get(k, 0) !== nv || Date.now() - LS.get('t.pontos.' + nome, 0) > 6 * 36e5)) { LS.set(k, nv); LS.set('t.pontos.' + nome, Date.now()); await distribuirPontos(); return; }
       }
-      if ((cfg.guildaPrioridade || cfg.focarMissoes) && Date.now() - LS.get('t.guilda', 0) > 20 * 60e3 && !(cacando() && emGrupo() && !souLider())) { LS.set('t.guilda', Date.now()); await lerGuilda(); return; }
+      if ((cfg.guildaPrioridade || cfg.focarMissoes) && Date.now() - LS.get('t.guilda.' + nome, 0) > 20 * 60e3 && !(cacando() && emGrupo() && !souLider() && guilda().t)) { LS.set('t.guilda.' + nome, Date.now()); await lerGuilda(); return; }
       // Missão nova da guilda: o líder da guilda troca a caçada; os outros membros seguem o grupo dele
       if (cfg.focarMissoes && !cfg.cacaFixa && cacando() && Date.now() - LS.get('t.missaoTroca', 0) > 10 * 60e3 && Date.now() - LS.get('t.missaoCheck', 0) > 2 * 60e3) {
         LS.set('t.missaoCheck', Date.now()); // checa no máximo a cada 2 min (abrir janelas a cada 5 s travava a tela)
@@ -1134,7 +1135,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.14,
+    version: 5.15,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
