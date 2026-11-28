@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.1.5
+// @version      5.2.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -92,6 +92,14 @@
   const semArtigo = n => String(n || '').trim().replace(/^(a|an|the|um|uma|o)\s+/i, '').toLowerCase();
   const familiaDoMonstro = nome => Object.keys(BESTIARIO).find(k => BESTIARIO[k].criaturas.some(c => semArtigo(c.nome) === semArtigo(nome)));
 
+  // XP medido: caçada (família) que rendeu bem abaixo das outras do personagem é evitada.
+  // solo = grupos de até 2 (o que o personagem consegue sozinho); grupo = 3+. Só conta com 15+ min medidos, últimos 4 dias.
+  const taxasXP = (solo) => {
+    const nome = nomePersonagem(), lim = Date.now() - 4 * 864e5, g = {};
+    for (const h of LS.get('xp.hist', [])) { if (h.nome !== nome || h.ts < lim || !BESTIARIO[h.fam] || (solo ? h.grupo > 2 : h.grupo < 3)) continue; g[h.fam] = g[h.fam] || { min: 0, ganho: 0 }; g[h.fam].min += h.min; g[h.fam].ganho += h.ganho; }
+    const t = {}; for (const [f, v] of Object.entries(g)) if (v.min >= 15) t[f] = v.ganho / v.min * 60; return t;
+  };
+  const rendeBaixo = (fam, solo) => { const t = taxasXP(solo), v = Object.values(t); if (t[fam] == null || v.length < 2) return false; return t[fam] < Math.max(...v) * (cfg.fatorXPRuim ?? 0.5); };
   // Melhor caçada própria para o nível: maior nível recomendado <= nível + margem
   const melhorCaca = (nivel) => {
     if (cfg.cacaFixa?.monstro) { const fam = familiaDoMonstro(cfg.cacaFixa.monstro) || familiaDoMonstro(cfg.cacaFixa.monstro.replace(/([a-z])([A-Z])/g, '$1 $2')); return { fam: fam || cfg.cacaFixa.monstro, card: slug(cfg.cacaFixa.monstro), dif: cfg.cacaFixa.dif || 'facil', rec: fam ? recEfetivo(fam, cfg.cacaFixa.dif || 'facil') : 0, fixa: true }; }
@@ -106,10 +114,10 @@
         if (!bestM || DIFS.indexOf(dif) > DIFS.indexOf(bestM.dif)) bestM = { fam, card, dif, rec, missao: true };
       }
     }
-    if (bestM && bestM.rec >= nivel - (cfg.abaixoMax ?? 12)) return bestM; // missão fácil demais para o nível não compensa
+    if (bestM && bestM.rec >= nivel - (cfg.abaixoMax ?? 12) && !rendeBaixo(bestM.fam, true)) return bestM; // missão fácil demais para o nível não compensa
     let best = null;
     for (const [fam, f] of Object.entries(BESTIARIO)) {
-      if (!f.card) continue;
+      if (!f.card || rendeBaixo(fam, true)) continue; // rendeu menos da metade da melhor caçada medida (ex.: Troll a 8%/h)
       for (const dif of DIFS.slice(0, DIFS.indexOf(cfg.difMaxSolo) + 1)) {
         const rec = recEfetivo(fam, dif); if (rec == null) continue;
         if (rec <= nivel + cfg.margemSolo && (!best || rec > best.rec || (rec === best.rec && DIFS.indexOf(dif) > DIFS.indexOf(best.dif))))
@@ -708,7 +716,7 @@
       else if (LS.get('escolher', false)) {
         // prefere quem não está zerado (ou o que zerou há mais tempo); empate -> maior nível
         const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3));
-        alvo = livres.sort((a, b) => b.nivel - a.nivel)[0] || chars.slice().sort((a, b) => b.nivel - a.nivel)[0];
+        alvo = livres.sort((a, b) => cfg.rotacaoMenorNivel === false ? b.nivel - a.nivel : a.nivel - b.nivel)[0] || chars.slice().sort((a, b) => b.nivel - a.nivel)[0]; // menor nível primeiro: sobe mais níveis por hora nos grupos fortes
       } else alvo = chars.find(c => c.nome === ativo) || chars[0];
     }
     log(`entrando com ${alvo.nome || 'o personagem'}`);
@@ -820,7 +828,9 @@
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
       && (x.meu || x.rec == null || x.rec >= nivel - (cfg.abaixoMax ?? 12)) // grupo fácil demais rende pouco (só seus personagens são exceção)
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
-      && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3));
+      && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3)
+      && (x.meu || !(LS.get('liderRuim', {})[x.lider] > Date.now() - 60 * 60e3)) // não aceitou / não começou a caçada: ignora por 1 h
+      && (x.meu || !rendeBaixo(familiaDoMonstro(x.monstro), false)));
     // prioriza: amigos/guilda; depois caçada de missão da guilda; depois mais perto do seu nível; depois mais gente
     cards.sort((a, b) => (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n);
     return cards[0];
@@ -869,11 +879,11 @@
         return;
       }
       ociosoDesde ??= Date.now();
-      if (Date.now() - ociosoDesde > 300e3) { q('.party-sair')?.click(); log('grupo parado há 5 min, saindo'); ociosoDesde = null; await sleep(1000); }
+      if (Date.now() - ociosoDesde > 300e3) { const ugr = LS.get('ultimoGrupo', {}); if (ugr.lider && !ehMeu(ugr.lider)) { const lr = LS.get('liderRuim', {}); lr[ugr.lider] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`grupo parado há 5 min, saindo${ugr.lider ? ' (' + ugr.lider + ' ignorado por 1 h)' : ''}`); ociosoDesde = null; await sleep(1000); }
       return;
     }
     if (pedidoPendente && Date.now() - pedidoPendente.t < cfg.esperaPedido * 1000) return;
-    if (pedidoPendente) { falhas++; log(`${pedidoPendente.lider} não aceitou`); pedidoPendente = null; }
+    if (pedidoPendente) { falhas++; log(`${pedidoPendente.lider} não aceitou (ignorado por 1 h)`); const lr = LS.get('liderRuim', {}); lr[pedidoPendente.lider] = Date.now(); LS.set('liderRuim', lr); pedidoPendente = null; }
     ociosoDesde ??= Date.now();
     if (Date.now() - ociosoDesde < 20e3) return;
     // não sou o líder da guilda: dou 90 s para o grupo dele aparecer antes de aceitar desconhecidos
@@ -1180,7 +1190,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.25,
+    version: 5.3,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
