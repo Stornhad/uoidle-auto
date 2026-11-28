@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.0.15
+// @version      5.0.16
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -45,7 +45,7 @@
     // Treino de ofício com o ouro que sobrar acima da reserva (aprovado pelo jogador)
     investir: [{ personagem: 'MinamotonoTame', npc: 'carpenter', alvo: 65, reserva: 15000 }],
     distribuirPontos: true, // gasta os pontos de skill/status/atributo seguindo o plano da classe
-    liderGuilda: 'Stornhad', // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
+    liderGuilda: ['Stornhad', 'Elentari'], // por guilda: o primeiro desta lista que estiver na guilda do personagem lidera as missões // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
     limparMochila: true,    // peso acima do limite: derrete metal e vende loot comum (nunca materiais nem insumos)
     pesoLimpeza: 0.92,     // acima do que o reabastecimento enche (85%), senão os dois brigam
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
@@ -60,6 +60,7 @@
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
   cfg.amigos = [...new Set([...cfg.amigos, ...DEFAULTS.amigos])];
   if (cfg.pesoLimpeza === 0.8) cfg.pesoLimpeza = 0.92; // migração v5.0.6
+  if (cfg.liderGuilda === 'Stornhad') cfg.liderGuilda = ['Stornhad', 'Elentari']; // migração v5.0.16
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
 
@@ -490,6 +491,9 @@
   // GUILDA: membros, sigla e missões (lido da janela da guilda a cada 2 h)
   // =====================================================================
   // guilda é por personagem (Stornhad e Minamoto podem estar em guildas diferentes na mesma conta)
+  // líder das missões: o primeiro da lista cfg.liderGuilda que é da MINHA guilda (ou eu mesmo)
+  const liderMissoes = () => { const lista = [].concat(cfg.liderGuilda || []), eu = nomePersonagem(), m = guilda().membros;
+    return lista.find(n => n === eu || m.includes(n)) || null; };
   const guilda = () => LS.get('guilda.' + nomePersonagem(), { tag: null, membros: [], missoes: [], t: 0 });
   const lerGuilda = async () => {
     if (!q('[data-guilda-sub]') && !(await menuItem('Social', 'Guild'))) return;
@@ -861,9 +865,9 @@
     ociosoDesde ??= Date.now();
     if (Date.now() - ociosoDesde < 20e3) return;
     // não sou o líder da guilda: dou 90 s para o grupo dele aparecer antes de aceitar desconhecidos
-    if (cfg.guildaPrioridade && nomePersonagem() !== cfg.liderGuilda && guilda().membros.includes(cfg.liderGuilda) && Date.now() - ociosoDesde < 90e3) {
+    if (cfg.guildaPrioridade && liderMissoes() && nomePersonagem() !== liderMissoes() && Date.now() - ociosoDesde < 90e3) {
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1200);
-      if (!qa('.hunt-lfg-card').some(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === cfg.liderGuilda)) return;
+      if (!qa('.hunt-lfg-card').some(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === liderMissoes())) return;
     }
 
     if (falhas < cfg.tentativasAntesDeAbrir) {
@@ -1019,7 +1023,7 @@
         LS.set('t.missaoCheck', Date.now()); // checa no máximo a cada 2 min (abrir janelas a cada 5 s travava a tela)
         await abrirCaca(); await abrirGrupo();
         if (!qa('.hunt-trio-nome').length) { q('[data-hunt-toggle=caca]')?.click(); await sleep(700); } // painel com os monstros da caçada atual
-        const ehLiderGuilda = nome === cfg.liderGuilda || !guilda().membros.includes(cfg.liderGuilda);
+        const ehLiderGuilda = !liderMissoes() || nome === liderMissoes();
         const ug = LS.get('ultimoGrupo', {}); const grupoDeMissao = emGrupo() && ug.missao && ug.lider !== nome && Date.now() - ug.t < 4 * 36e5;
         // caçada que VOCÊ abriu à mão: o script respeita por 2 h (não troca para a missão)
         const famAtual = qa('.hunt-trio-nome').map(n => familiaDoMonstro(n.innerText.trim())).find(Boolean);
@@ -1041,19 +1045,19 @@
           }
         }
         // membro da guilda num grupo de fora, e o líder da guilda tem grupo público: vai para o grupo dele
-        if (!ehLiderGuilda && guilda().membros.includes(cfg.liderGuilda) && !temAmigoNoGrupo()) {
+        if (!ehLiderGuilda && !temAmigoNoGrupo()) {
           q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
-          const card = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === cfg.liderGuilda);
+          const card = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === liderMissoes());
           const botao = card && [...card.querySelectorAll('button')].find(b => !b.disabled);
           q('.hunt-aba[data-hunt-aba=mobs]')?.click();
           if (botao) {
             LS.set('t.missaoTroca', Date.now());
-            log(`indo para o grupo de ${cfg.liderGuilda} (líder da guilda)`);
+            log(`indo para o grupo de ${liderMissoes()} (líder da guilda)`);
             await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); }
             await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
-            const c2 = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === cfg.liderGuilda);
+            const c2 = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === liderMissoes());
             [...(c2?.querySelectorAll('button') || [])].find(b => !b.disabled)?.click();
-            pedidoPendente = { lider: cfg.liderGuilda, t: Date.now() }; return;
+            pedidoPendente = { lider: liderMissoes(), t: Date.now() }; return;
           }
         }
       }
@@ -1135,7 +1139,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.15,
+    version: 5.16,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
