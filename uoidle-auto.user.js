@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.3.1
+// @version      5.3.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1148,7 +1148,7 @@
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
       // estoque dos workers enche em 12 h: se passaram 8 h sem coletar e não estou em grupo, vou coletar
-      if (cfg.coletarWorkers && !temVip() && !emGrupo() && Date.now() - LS.get('t.coleta', 0) > 8 * 36e5) { LS.set('t.coleta', Date.now()); await sairDaCacaEsperar(); await coletarWorkers(); return; } // com VIP a coleta é automática (antes isto travava a conta VIP fora de grupo)
+      if (cfg.coletarWorkers && !temVip() && ((!emGrupo() && Date.now() - LS.get('t.coleta', 0) > 8 * 36e5) || Date.now() - LS.get('t.coleta', 0) > 10 * 36e5)) { /* em grupo também, depois de 10 h: o worker para quando enche */ LS.set('t.coleta', Date.now()); await sairDaCacaEsperar(); await coletarWorkers(); return; } // com VIP a coleta é automática (antes isto travava a conta VIP fora de grupo)
       if (cfg.distribuirPontos && nome) {
         const nv = nivelPersonagem(), k = 'nivelPontos.' + nome;
         if (nv && (LS.get(k, 0) !== nv || Date.now() - LS.get('t.pontos.' + nome, 0) > 6 * 36e5)) { LS.set(k, nv); LS.set('t.pontos.' + nome, Date.now()); await distribuirPontos(); return; }
@@ -1259,7 +1259,7 @@
         ultimoSup = Date.now();
         const sup = await lerSuprimentos(); registrarConsumo(sup);
         // essencial acabando no meio da caça -> sai e compra; o resto espera estar fora do grupo
-        if (precisaRepor(sup, true) && await reabastecer('item essencial acabando')) return;
+        if (!(temVip() && cacando()) && precisaRepor(sup, true) && await reabastecer('item essencial acabando')) return; // VIP: o bot do jogo repõe durante a caçada
         if (!emGrupo() && !cacando() && precisaRepor(sup, false) && await reabastecer('fora do grupo')) return;
       }
       // só segura a troca enquanto o boss está para nascer ou vivo; depois que ele morre, troca na hora
@@ -1316,7 +1316,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.41,
+    version: 5.42,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
