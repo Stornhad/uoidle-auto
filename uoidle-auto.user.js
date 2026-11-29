@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.4
+// @version      5.2.5
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -880,7 +880,7 @@
     if (emGrupo()) {
       // Sou o líder (o jogo me mostra "Iniciar caça")? Então reconfiguro pelo nível e inicio.
       q('.hunt-aba[data-hunt-aba=mobs]')?.click(); await sleep(500);
-      if (q('.hunt-start') || q('[data-hunt-escolhido]')) {
+      if (q('.hunt-start') || q('[data-hunt-escolhido]') || souLider()) { // líder sem caçada (a janela volta para a lista de monstros quando a caçada acaba)
         ociosoDesde ??= Date.now();
         if (Date.now() - ociosoDesde < 15e3) return; // 15 s caso você esteja mexendo
         log('sou o líder e o grupo está parado: reiniciando a caça');
@@ -1215,7 +1215,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.34,
+    version: 5.35,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
