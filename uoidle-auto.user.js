@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.3.0
+// @version      5.3.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -808,6 +808,34 @@
     return out;
   };
   const resumoEquip = () => { const e = LS.get('equip.' + nomePersonagem(), null); if (!e) return 'ainda não lido'; const l = e.itens.filter(i => i.nome).map(i => ({ espaco: CAMADAS[i.camada] || i.camada, item: i.nome, durabilidade: i.dur != null ? `${i.dur}/${i.durMax}` : '-', raridade: i.raridade || '', material: i.material, magico: i.magico ? 'sim' : '' })); console.table(l); console.log('Vazios:', e.itens.filter(i => !i.nome).map(i => CAMADAS[i.camada] || i.camada).join(', ')); return l; };
+  // Compra reposição no Ferreiro (aba Buy): procura o item pelo nome no detalhe da loja e compra 1
+  const comprarNoFerreiro = async (padroes) => {
+    const comprados = [];
+    try {
+      if (cacando()) await sairDaCacaEsperar();
+      q('.city-shop-gump .gump-frame-close')?.click(); await sleep(300);
+      if (!q('[data-npc]')) { const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); }
+      q('[data-npcs-voltar]')?.click(); await sleep(300);
+      q('[data-npc="farmbuy"]')?.click(); await sleep(700); q('[data-npc-ir="farmbuy"]')?.click();
+      for (let i = 0; i < 40 && !q('.city-shop-gump'); i++) await sleep(1000);
+      const g = q('.city-shop-gump'); if (!g) { log('reposição: Ferreiro não abriu'); return comprados; }
+      qa('.city-shop-gump button').find(b => /^(Buy|Comprar)$/i.test(b.innerText.trim()))?.click(); await sleep(700);
+      for (const re of padroes) {
+        let achou = false;
+        for (const cel of qa('.city-shop-gump .city-shop-cell[data-loja-item]')) {
+          if (cel.classList.contains('is-locked')) continue;
+          cel.click(); await sleep(350);
+          const det = q('.city-shop-gump .city-shop-detail'), nomeItem = (det?.innerText || '').split('\n')[0].trim();
+          if (!re.test(nomeItem)) continue;
+          const b = det.querySelector('.city-shop-action'); if (!b || b.disabled) { log(`reposição: não deu para comprar ${nomeItem} (ouro?)`); achou = true; break; }
+          b.click(); await sleep(1200); comprados.push(nomeItem); achou = true; break;
+        }
+        if (!achou) log(`reposição: não achei ${re.source} no Ferreiro`);
+      }
+      q('.city-shop-gump .gump-frame-close')?.click();
+    } catch (e) { log('reposição falhou: ' + e.message); }
+    return comprados;
+  };
   const verificarEquipamento = async () => {
     const itens = await lerEquipamento(); if (!itens) return false;
     const nome = nomePersonagem(), classe = ((LS.get('chars', []).find(c => c.nome === nome) || {}).classe || classeAtual() || '').toLowerCase();
@@ -821,6 +849,16 @@
       badge(`⚠ ${nome} sem ${faltando.join(' e ')}`);
       const z = LS.get('zerados', {}); z[nome] = Date.now() + 9 * 36e5; LS.set('zerados', z); // tira da rotação por ~12 h
       LS.set('semEquip.' + nome, Date.now());
+      // compra a reposição (uma vez a cada 12 h por personagem). Vestir é arrastar: isso fica com você.
+      if (cfg.comprarReposicao !== false && Date.now() - LS.get('t.reposicao.' + nome, 0) > 12 * 36e5) {
+        LS.set('t.reposicao.' + nome, Date.now());
+        const arma = (cfg.armaReposicao || {})[nome] || (/warrior|guerreiro/.test(classe) ? 'katana' : /ranger|archer|arqueiro/.test(classe) ? 'composite bow|^bow' : '');
+        const padroes = [];
+        if (faltando.includes('arma') && arma) padroes.push(new RegExp(arma, 'i'));
+        if (faltando.includes('armadura do peito')) padroes.push(/plate.*(tunic|chest)|breastplate/i);
+        const ok = padroes.length ? await comprarNoFerreiro(padroes) : [];
+        if (ok.length) log(`ALERTA: comprei ${ok.join(' e ')} para ${nome}. Está na mochila: arraste para o boneco para equipar.`);
+      }
       return 'falta';
     }
     LS.set('semEquip.' + nome, 0);
@@ -1278,7 +1316,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.4,
+    version: 5.41,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
