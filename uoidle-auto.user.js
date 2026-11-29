@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.3
+// @version      5.2.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -796,9 +796,15 @@
       await sleep(1000);
     } else log('clicou em Entrar no boss');
     const aviso = q('[data-boss-aviso]');
+    if (aviso && tentBoss <= 2) log(`boss avisou: ${aviso.innerText.replace(/\s+/g, ' ').slice(0, 120)}`);
     if (aviso && /hunt|caça|caçada/i.test(aviso.innerText) && await abrirCaca()) {
       q('.hunt-stop')?.click(); log('saiu da caça para o boss'); await sleep(1500);
     }
+    if (aviso && /party|grupo/i.test(aviso.innerText) && q('.party-sair')) { q('.party-sair').click(); log('saiu do grupo para o boss'); await sleep(1500); }
+    // confirmação nova (padrão do jogo desde nov/2026): botão de confirmar numa janela que fala de boss/arena
+    const conf = qa('.gump-frame button').find(b => vis(b) && /^(confirm|confirmar|join|entrar|enter|yes|sim|ok)$/i.test(b.innerText.trim()) && /boss|gauntlet|arena|father/i.test(b.closest('.gump-frame')?.innerText || '') && !b.matches('[data-boss-entrar]'));
+    if (conf) { conf.click(); log(`boss: confirmou (${conf.innerText.trim()})`); await sleep(1200); }
+    if (tentBoss === 6) { const ab = qa('.gump-frame').filter(vis).map(g => (g.querySelector('.gump-frame-title')?.innerText || '?') + ': ' + (g.innerText || '').replace(/\s+/g, ' ').slice(0, 80)); log(`boss: não entrou após 6 tentativas. Janelas: ${ab.join(' || ').slice(0, 400)}`); }
     return true;
   };
 
@@ -941,7 +947,9 @@
     const fam = x.caca || Object.entries(contagem).sort((a, b) => b[1] - a[1])[0]?.[0] || '?';
     const grupo = x.tam.length ? Math.round(x.tam.reduce((a, b) => a + b, 0) / x.tam.length) : 1;
     const ganho = (fim - x.p0) * 100, porH = ganho / min * 60;
-    const hist = LS.get('xp.hist', []); hist.push({ nome: x.nome, nivel: Math.floor(x.p0), fam, grupo, min: Math.round(min), ganho: +ganho.toFixed(1), ts: Date.now() });
+    // alarme de XP zero: dois trechos seguidos (20+ min cada) sem ganhar nada = caçada que não rende (ex.: Rato no nível 37)
+    if (min >= 20) { const z = LS.get('zeroXP', {}); z[x.nome] = ganho <= 0.05 ? (z[x.nome] || 0) + 1 : 0; LS.set('zeroXP', z); }
+    const hist = LS.get('xp.hist', []); hist.push({ nome: x.nome, nivel: Math.floor(x.p0), fam, grupo, min: Math.round(min), ganho: +ganho.toFixed(1), p0: +x.p0.toFixed(3), p1: +fim.toFixed(3), ts: Date.now() });
     while (hist.length > 500) hist.shift(); LS.set('xp.hist', hist);
     log(`XP/h ${x.nome}: ${fam}, grupo de ${grupo}: ${ganho >= 0 ? '+' : ''}${ganho.toFixed(1)}% de nível em ${Math.round(min)} min = ${porH.toFixed(1)}%/h (${motivo})`);
   };
@@ -1097,6 +1105,12 @@
           }
         }
       }
+      // Alarme de XP zero: sai da caçada (e do grupo) e deixa o script escolher de novo
+      { const z = LS.get('zeroXP', {}); if (cacando() && (z[nome] || 0) >= 2) {
+          z[nome] = 0; LS.set('zeroXP', z); LS.set('manual', {}); const ug = LS.get('ultimoGrupo', {});
+          if (ug.lider && !ehMeu(ug.lider) && emGrupo() && !souLider()) { const lr = LS.get('liderRuim', {}); lr[ug.lider] = Date.now(); LS.set('liderRuim', lr); }
+          log('ALERTA: 1 h sem ganhar XP nesta caçada: saindo para escolher outra');
+          await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); } falhas = cfg.tentativasAntesDeAbrir; return; } }
       // Juntar meus personagens: se outro personagem meu (de prioridade maior, ou qualquer um se estou no grupo de um estranho) puxa um grupo público, vou para o dele
       if (cfg.juntarMeus && cacando() && !temMeuNoGrupo() && Date.now() - LS.get('t.juntarMeus', 0) > 2 * 60e3) {
         LS.set('t.juntarMeus', Date.now());
@@ -1201,7 +1215,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.33,
+    version: 5.34,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
