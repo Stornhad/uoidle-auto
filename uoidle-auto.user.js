@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.6
+// @version      5.3.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -781,6 +781,53 @@
   // BOSS (Doom Gauntlet)
   // =====================================================================
   let noBoss = false, tentBoss = 0;
+  // =====================================================================
+  // EQUIPAMENTO: lê o que está vestido (passando o mouse por código nos espaços do boneco) —
+  // nome, durabilidade, Artifact Rarity, material. Repara antes de quebrar; sem arma/armadura = não caça.
+  // =====================================================================
+  const CAMADAS = { 1: 'mão 1', 2: 'mão 2/escudo', 13: 'peito', 4: 'pernas', 6: 'cabeça', 7: 'luvas', 19: 'braços', 10: 'pescoço', 22: 'túnica', 5: 'camisa', 3: 'botas', 17: 'saia/avental', 20: 'capa' };
+  const MATERIAIS = /(dull copper|shadow|copper|bronze|golden|agapite|verite|valorite|oak|ash|yew|heartwood|bloodwood|frostwood|spined|horned|barbed)/i;
+  const abrirBoneco = async () => { if (vis(q('[data-paperdoll-janela]'))) return true; await menuItem('(Character|Personagem)', '(Avatar|Equipment|Equipamento|Paperdoll)'); await sleep(600); return vis(q('[data-paperdoll-janela]')); };
+  const lerEquipamento = async () => {
+    if (!(await abrirBoneco())) return null;
+    const out = [];
+    for (const el of qa('[data-paperdoll-janela] [data-drop-layer]')) {
+      const camada = el.getAttribute('data-drop-layer'), alvo = el.querySelector('img,canvas,[class*=art]');
+      if (!alvo) { out.push({ camada, nome: null }); continue; }
+      const rc = alvo.getBoundingClientRect(), o = { bubbles: true, clientX: rc.x + rc.width / 2, clientY: rc.y + rc.height / 2 };
+      for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) alvo.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
+      await sleep(350);
+      const txt = vis(q('.item-tooltip')) ? q('.item-tooltip').innerText : '';
+      for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) alvo.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
+      const d = txt.match(/durabilit\w*\s*:?\s*(\d+)\s*\/\s*(\d+)/i), ar = txt.match(/artifact rarity\s*:?\s*(\d+)/i), nome = (txt.split('\n')[0] || '').trim();
+      out.push({ camada, nome, dur: d ? +d[1] : null, durMax: d ? +d[2] : null, raridade: ar ? +ar[1] : 0, material: (nome.match(MATERIAIS) || [])[1] || '', magico: /hit chance|damage increase|defense chance|lower mana|faster cast|spell damage|swing speed|regeneration|hit (fire|cold|lightning|life|mana)/i.test(txt) });
+      await sleep(120);
+    }
+    q('[data-equipamento-fechar]')?.click();
+    LS.set('equip.' + nomePersonagem(), { t: Date.now(), itens: out });
+    return out;
+  };
+  const resumoEquip = () => { const e = LS.get('equip.' + nomePersonagem(), null); if (!e) return 'ainda não lido'; const l = e.itens.filter(i => i.nome).map(i => ({ espaco: CAMADAS[i.camada] || i.camada, item: i.nome, durabilidade: i.dur != null ? `${i.dur}/${i.durMax}` : '-', raridade: i.raridade || '', material: i.material, magico: i.magico ? 'sim' : '' })); console.table(l); console.log('Vazios:', e.itens.filter(i => !i.nome).map(i => CAMADAS[i.camada] || i.camada).join(', ')); return l; };
+  const verificarEquipamento = async () => {
+    const itens = await lerEquipamento(); if (!itens) return false;
+    const nome = nomePersonagem(), classe = ((LS.get('chars', []).find(c => c.nome === nome) || {}).classe || classeAtual() || '').toLowerCase();
+    const tem = c => itens.some(i => i.camada === String(c) && i.nome);
+    const faltando = [];
+    if (!/mage|mago/.test(classe) && !tem(1) && !tem(2)) faltando.push('arma');
+    if (/warrior|guerreiro/.test(classe) && !tem(13) && !tem(22) && !tem(5)) faltando.push('armadura do peito');
+    const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.3));
+    if (faltando.length) {
+      log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (quebrou?). Não vou caçar com ele até você equipar.`);
+      badge(`⚠ ${nome} sem ${faltando.join(' e ')}`);
+      const z = LS.get('zerados', {}); z[nome] = Date.now() + 9 * 36e5; LS.set('zerados', z); // tira da rotação por ~12 h
+      LS.set('semEquip.' + nome, Date.now());
+      return 'falta';
+    }
+    LS.set('semEquip.' + nome, 0);
+    if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(); return 'reparou'; }
+    return 'ok';
+  };
+
   const cuidarBoss = async () => {
     if (!cfg.boss || !janelaBoss()) { tentBoss = 0; return false; }
     if (!q('.boss-acoes') && !q('.boss-info')) { q('.chrome-id-boss')?.click(); await sleep(600); }
@@ -964,6 +1011,7 @@
     if (sessXP.ultimo != null && p < sessXP.ultimo - 0.03) {
       const fam = sessXP.caca || Object.entries(sessXP.alvos).map(([a, k]) => [familiaDoMonstro(a), k]).filter(x => x[0]).sort((a, b) => b[1] - a[1])[0]?.[0];
       const mm = LS.get('mortes', {}); mm[nome] = mm[nome] || {}; if (fam) mm[nome][fam] = Date.now(); LS.set('mortes', mm);
+      LS.set('mortes.recente', Date.now());
       log(`morte detectada (${nome}${fam ? ', ' + fam : ''}, perdeu ${((sessXP.ultimo - p) * 100).toFixed(0)}% do nível): evitando esta caçada por 12 h`);
     }
     sessXP.ultimo = p;
@@ -1112,6 +1160,14 @@
           }
         }
       }
+      // Equipamento: a cada 20 min (e logo depois de uma morte)
+      if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 20 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
+        LS.set('t.equip.' + nome, Date.now());
+        const st = await verificarEquipamento();
+        if (st === 'falta') { if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click(); if (cfg.trocarPersonagem && LS.get('chars', []).length > 1) { LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); } return; }
+        if (st === 'reparou') return;
+      }
+      if (LS.get('semEquip.' + nome, 0) > Date.now() - 12 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } // sem arma/armadura: não caça
       // Alarme de XP zero: sai da caçada (e do grupo) e deixa o script escolher de novo
       { const z = LS.get('zeroXP', {}); if (cacando() && (z[nome] || 0) >= 2) {
           z[nome] = 0; LS.set('zeroXP', z); LS.set('manual', {}); const ug = LS.get('ultimoGrupo', {});
@@ -1222,12 +1278,12 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.36,
+    version: 5.4,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), distribuirPontos, coletarWorkers, investirOficio, limparMochila,
+    xp: resumoXP, resumo: resumoPeriodo, equipamento: resumoEquip, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); }, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), distribuirPontos, coletarWorkers, investirOficio, limparMochila,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
