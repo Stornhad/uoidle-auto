@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.2
+// @version      5.2.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -958,6 +958,14 @@
     const alvo = q('.alvo-nome')?.innerText.trim(); if (alvo && !ehAmigo(alvo) && !guilda().membros.includes(alvo)) sessXP.alvos[alvo] = (sessXP.alvos[alvo] || 0) + 1;
     sessXP.tam.push(tamanhoGrupo() || 1); if (sessXP.tam.length > 400) sessXP.tam.shift();
   };
+  // resumo do período: __uoAuto.resumo(10) = últimas 10 h, por personagem (níveis ganhos, horas caçando, %/h, quedas de XP)
+  const resumoPeriodo = (horas = 10) => {
+    const ini = Date.now() - horas * 36e5, g = {};
+    for (const h of LS.get('xp.hist', [])) { if (h.ts < ini) continue; const p = g[h.nome] = g[h.nome] || { inicio: h.nivel, fim: h.nivel, min: 0, ganho: 0, quedas: 0 }; p.min += h.min; p.ganho += h.ganho; p.fim = h.nivel; if (h.ganho < 0) p.quedas++; }
+    const linhas = Object.entries(g).map(([nome, p]) => ({ personagem: nome, nivelInicio: p.inicio, nivelFim: p.fim, niveisGanhos: +(p.ganho / 100).toFixed(2), horasCacando: +(p.min / 60).toFixed(1), porHora: +(p.ganho / p.min * 60).toFixed(0) + '%', quedasDeXP: p.quedas }));
+    const tot = Object.values(g).reduce((a, p) => a + p.min, 0);
+    console.table(linhas); console.log(`Conta caçou ${(tot / 60).toFixed(1)} h de ${horas} h (${Math.round(tot / (horas * 60) * 100)}%).`); return linhas;
+  };
   // resumo: __uoAuto.xp() ou __uoAuto.xp('Stornhad') — melhores caçadas por %/h
   const resumoXP = (quem) => {
     const g = {}; for (const h of LS.get('xp.hist', [])) { if (quem && h.nome !== quem) continue; const k = `${h.nome} | ${h.fam} | grupo ${h.grupo}`; g[k] = g[k] || { min: 0, ganho: 0, nivel: h.nivel }; g[k].min += h.min; g[k].ganho += h.ganho; g[k].nivel = h.nivel; }
@@ -1193,12 +1201,12 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.32,
+    version: 5.33,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    xp: resumoXP, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), distribuirPontos, coletarWorkers, investirOficio, limparMochila,
+    xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), distribuirPontos, coletarWorkers, investirOficio, limparMochila,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
