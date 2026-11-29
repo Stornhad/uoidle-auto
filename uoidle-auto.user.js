@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.2.5
+// @version      5.2.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -100,7 +100,8 @@
     for (const h of LS.get('xp.hist', [])) { if (h.nome !== nome || h.ts < lim || !BESTIARIO[h.fam] || (solo ? h.grupo > 2 : h.grupo < 3)) continue; g[h.fam] = g[h.fam] || { min: 0, ganho: 0 }; g[h.fam].min += h.min; g[h.fam].ganho += h.ganho; }
     const t = {}; for (const [f, v] of Object.entries(g)) if (v.min >= 15) t[f] = v.ganho / v.min * 60; return t;
   };
-  const rendeBaixo = (fam, solo) => { const t = taxasXP(solo), v = Object.values(t); if (t[fam] == null || v.length < 2) return false; return t[fam] < Math.max(...v) * (cfg.fatorXPRuim ?? 0.5); };
+  const morreuEm = fam => { const m = (LS.get('mortes', {})[nomePersonagem()] || {})[fam]; return !!m && m > Date.now() - 12 * 36e5; };
+  const rendeBaixo = (fam, solo) => { if (morreuEm(fam)) return true; const t = taxasXP(solo), v = Object.values(t); if (t[fam] == null || v.length < 2) return false; return t[fam] < Math.max(...v) * (cfg.fatorXPRuim ?? 0.5); };
   // Melhor caçada própria para o nível: maior nível recomendado <= nível + margem
   const melhorCaca = (nivel) => {
     if (cfg.cacaFixa?.monstro) { const fam = familiaDoMonstro(cfg.cacaFixa.monstro) || familiaDoMonstro(cfg.cacaFixa.monstro.replace(/([a-z])([A-Z])/g, '$1 $2')); return { fam: fam || cfg.cacaFixa.monstro, card: slug(cfg.cacaFixa.monstro), dif: cfg.cacaFixa.dif || 'facil', rec: fam ? recEfetivo(fam, cfg.cacaFixa.dif || 'facil') : 0, fixa: true }; }
@@ -959,6 +960,12 @@
     if (sessXP && sessXP.nome !== nome) fecharXP('trocou de personagem');
     if (sessXP && Date.now() - sessXP.inicio > 30 * 60e3) fecharXP('trecho de 30 min');
     if (!sessXP) sessXP = { nome, inicio: Date.now(), p0: p, alvos: {}, tam: [] };
+    // morte: o anel de XP cai de repente (o jogo tira XP ao morrer). A família onde morreu fica evitada por 12 h para este personagem.
+    if (sessXP.ultimo != null && p < sessXP.ultimo - 0.03) {
+      const fam = sessXP.caca || Object.entries(sessXP.alvos).map(([a, k]) => [familiaDoMonstro(a), k]).filter(x => x[0]).sort((a, b) => b[1] - a[1])[0]?.[0];
+      const mm = LS.get('mortes', {}); mm[nome] = mm[nome] || {}; if (fam) mm[nome][fam] = Date.now(); LS.set('mortes', mm);
+      log(`morte detectada (${nome}${fam ? ', ' + fam : ''}, perdeu ${((sessXP.ultimo - p) * 100).toFixed(0)}% do nível): evitando esta caçada por 12 h`);
+    }
     sessXP.ultimo = p;
     // caçada atual: pela janela de caça quando ela está aberta (o script a abre a cada 2 min); senão, pelos alvos
     const trio = qa('.hunt-trio-nome').map(n => n.innerText.trim()).filter(Boolean);
@@ -1215,7 +1222,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.35,
+    version: 5.36,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
