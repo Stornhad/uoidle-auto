@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.2
+// @version      5.5.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -159,7 +159,7 @@
   const logs = (() => { try { return JSON.parse(localStorage.getItem('uoAuto.log') || '[]'); } catch { return []; } })();
   const log = m => {
     const d = new Date(); const s = d.toLocaleDateString('pt-BR').slice(0, 5) + ' ' + d.toLocaleTimeString('pt-BR') + ' ' + m;
-    logs.push(s); while (logs.length > 400) logs.shift();
+    logs.push(s); while (logs.length > 3000) logs.shift();
     try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); } catch {}
     console.log('[uoAuto] ' + s); badge(m);
   };
@@ -318,19 +318,25 @@
   };
 
   const repararTudo = async () => {
-    try {
-      q('.city-shop-gump .gump-frame-close')?.click(); await sleep(300);
-      if (!q('[data-npc]')) { const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); }
-      q('[data-npcs-voltar]')?.click(); await sleep(300);
-      q('[data-npc="farmbuy"]')?.click(); await sleep(700);
-      q('[data-npc-ir="farmbuy"]')?.click();
-      for (let i = 0; i < 40 && !q('.city-shop-gump'); i++) await sleep(1000);
-      const aba = qa('.city-shop-gump button').find(b => /^(Repair|Reparar|Consertar)$/i.test(b.innerText.trim()));
-      if (!aba) return; aba.click(); await sleep(800);
-      const tudo = q('[data-loja-reparar-tudo]');
-      if (tudo && !tudo.disabled) { tudo.click(); await sleep(1200); log('equipamento reparado'); }
-      q('.city-shop-gump .gump-frame-close')?.click();
-    } catch (e) { log('reparo falhou: ' + e.message); }
+    /* v5.5.3: cada ofício conserta só as próprias peças (Ferreiro: armas/armaduras de metal; Tailor: couro/tecido; Carpenter: arcos/madeira). Antes só o Ferreiro era visitado e o resultado nunca era registrado. */
+    for (const npc of ['farmbuy', 'tailor', 'carpenter']) {
+      try {
+        q('.city-shop-gump .gump-frame-close')?.click(); await sleep(300);
+        if (!q('[data-npc]')) { const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); }
+        q('[data-npcs-voltar]')?.click(); await sleep(300);
+        q(`[data-npc="${npc}"]`)?.click(); await sleep(700);
+        q(`[data-npc-ir="${npc}"]`)?.click();
+        for (let i = 0; i < 40 && !q('.city-shop-gump'); i++) await sleep(1000);
+        const aba = qa('.city-shop-gump button').find(b => /^(Repair|Reparar|Consertar)/i.test(b.innerText.trim()));
+        if (!aba) { log(`reparo ${npc}: sem aba de reparo`); continue; }
+        aba.click(); await sleep(800);
+        const tudo = q('[data-loja-reparar-tudo]');
+        if (!tudo) log(`reparo ${npc}: nada a consertar com este ofício`);
+        else if (tudo.disabled) log(`reparo ${npc}: BOTÃO BLOQUEADO (${tudo.innerText.replace(/\s+/g, ' ').trim()}) — falta ouro ou material?`);
+        else { const txt = tudo.innerText.replace(/\s+/g, ' ').trim(); tudo.click(); await sleep(1200); log(`reparo ${npc}: ${txt}`); }
+        q('.city-shop-gump .gump-frame-close')?.click();
+      } catch (e) { log('reparo falhou: ' + e.message); }
+    }
   };
 
   // Coleta dos workers: vai até cada NPC de ofício e clica em "Collect" se houver estoque
@@ -847,7 +853,8 @@
     const faltando = [];
     if (!/mage|mago/.test(classe) && !tem(1) && !tem(2)) faltando.push('arma');
     if (/warrior|guerreiro/.test(classe) && !tem(13) && !tem(22) && !tem(5)) faltando.push('armadura do peito');
-    const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.3));
+    log(`equip ${nome}: ` + (itens.filter(i => i.nome).map(i => `${i.nome} ${i.dur ?? '?'}/${i.durMax ?? '?'}`).join(', ') || 'NADA vestido'));
+    const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.4));
     if (faltando.length) {
       log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (quebrou?): indo ao Ferreiro repor`);
       badge(`⚠ ${nome} sem ${faltando.join(' e ')}`);
@@ -1194,7 +1201,7 @@
         } }
       // rotinas de tempos em tempos
       // Equipamento: a cada 20 min (e logo depois de uma morte)
-      if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 20 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
+      if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
         LS.set('t.equip.' + nome, Date.now());
         const st = await verificarEquipamento();
         if (st === 'falta') { /* v5.5.2: sem arma/peito NUNCA caça (morreu várias vezes e perdeu níveis na noite de 29/11). Compra já foi tentada; sem estoque -> sai da caça e passa a vez */
@@ -1370,7 +1377,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.62,
+    version: 5.63,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
