@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.7.0
+// @version      5.7.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -42,7 +42,7 @@
     coletarWorkers: true,   // coleta mina/fazenda/couro/madeira (sem VIP a coleta é manual)
     // Treino de ofício com o ouro que sobrar acima da reserva (aprovado pelo jogador)
     investir: [{ personagem: 'MinamotonoTame', npc: 'carpenter', alvo: 65, reserva: 15000 }],
-    distribuirPontos: true, // gasta os pontos de skill/status/atributo seguindo o plano da classe
+    distribuirPontos: false, // gasta os pontos de skill/status/atributo seguindo o plano da classe
     liderGuilda: ['Stornhad', 'Elentari'], // por guilda: o primeiro desta lista que estiver na guilda do personagem lidera as missões // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
     limparMochila: false,    // peso acima do limite: derrete metal e vende loot comum (nunca materiais nem insumos)
     pesoLimpeza: 0.92,     // acima do que o reabastecimento enche (85%), senão os dois brigam
@@ -839,22 +839,29 @@
   };
   /* v5.7: trava simples. Todas as classes precisam de arma (mago: cajado) e peito inteiros (durabilidade > 0). Leitura que falha NÃO bloqueia: só registra. Sem compra automática: a reposição é do dono. */
   const verificarEquipamento = async () => {
-    const itens = await lerEquipamento(); if (!itens) { log('equipamento: leitura falhou (sem bloqueio)'); return 'falha'; }
     const nome = nomePersonagem(), classe = classeEfetiva();
-    const vivo = c => itens.some(i => i.camada === String(c) && i.nome && !(i.dur === 0));
-    const faltando = [];
-    if (!vivo(1) && !vivo(2)) faltando.push('arma');
-    else if (/mage|mago/.test(classe) && !itens.some(i => ['1', '2'].includes(i.camada) && i.nome && i.dur !== 0 && /staff|mace|club|wand|scepter|cajado/i.test(i.nome))) faltando.push('cajado');
-    if (!vivo(13) && !vivo(22)) faltando.push('armadura do peito');
+    const avaliar = itens => {
+      const vivo = c => itens.some(i => i.camada === String(c) && i.nome && !(i.dur === 0));
+      const f = [];
+      if (!vivo(1) && !vivo(2)) f.push('arma');
+      else if (/mage|mago/.test(classe) && !itens.some(i => ['1', '2'].includes(i.camada) && i.nome && i.dur !== 0 && /staff|mace|club|wand|scepter|cajado/i.test(i.nome))) f.push('cajado');
+      if ((nivelPersonagem() || 99) >= 10 && !vivo(13) && !vivo(22)) f.push('armadura do peito'); // nível 1-9: só arma (personagem novo nasce sem peitoral)
+      return f;
+    };
+    let itens = await lerEquipamento(); if (!itens) { log('equipamento: leitura falhou (sem bloqueio)'); return 'falha'; }
+    let faltando = avaliar(itens);
+    if (faltando.length) { // leitura dupla: o hover do boneco falha logo depois do login. Só bloqueia se duas leituras, 20 s depois, concordarem
+      log(`equipamento: possível falta (${faltando.join(', ')}); conferindo de novo em 20 s`); await sleep(20e3);
+      const it2 = await lerEquipamento(); if (!it2) { log('equipamento: 2ª leitura falhou (sem bloqueio)'); return 'falha'; }
+      const f2 = avaliar(it2); if (f2.length) { itens = it2; faltando = f2; } else { log('equipamento: 2ª leitura completa (a 1ª foi falha de leitura)'); itens = it2; faltando = []; }
+    }
     log(`equip ${nome}: ` + (itens.filter(i => i.nome).map(i => `${i.nome} ${i.dur ?? '?'}/${i.durMax ?? '?'}`).join(', ') || 'NADA vestido'));
-    if (faltando.length) { log(`ALERTA: ${nome} está sem ${faltando.join(' e ')}: não caça até repor`); badge(`⚠ ${nome} sem ${faltando.join(' e ')}`); return 'falta'; }
+    if (faltando.length) { log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (confirmado em 2 leituras): não caça até repor`); badge(`⚠ ${nome} sem ${faltando.join(' e ')}`); return 'falta'; }
     LS.set('semEquip.' + nome, 0);
     const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.4));
     if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(); return 'reparou'; }
     return 'ok';
   };
-  let tpHist = [];
-  const emPausa = () => { const n = nomePersonagem(); return !!n && (LS.get('pausa.' + n, 0) > Date.now() || LS.get('semEquip.' + n, 0) > Date.now() - 2 * 36e5 || LS.get('parado.' + n, 0) > Date.now() - 3 * 36e5); };
   const checarMorte = () => {
     for (const e of document.querySelectorAll('[class*=chat] *, [class*=aviso] *, [class*=toast] *, [class*=morte] *')) {
       if (e.childElementCount || mortesVistas.has(e)) continue;
@@ -1369,7 +1376,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.80, simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: 5.81, simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
