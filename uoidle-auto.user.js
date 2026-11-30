@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.1
+// @version      5.5.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -719,11 +719,11 @@
       if (forcar && chars.some(c => c.nome === forcar)) { alvo = chars.find(c => c.nome === forcar); LS.set('forcar', null); }
       else if (LS.get('escolher', false)) {
         // prefere quem não está zerado (ou o que zerou há mais tempo); empate -> maior nível
-        const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3));
+        const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !(LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5));
         alvo = livres.sort((a, b) => cfg.rotacaoMenorNivel === false ? b.nivel - a.nivel : a.nivel - b.nivel)[0] || chars.slice().sort((a, b) => b.nivel - a.nivel)[0]; // menor nível primeiro: sobe mais níveis por hora nos grupos fortes
       } else alvo = chars.find(c => c.nome === ativo) || chars[0];
     }
-    log(`entrando com ${alvo.nome || 'o personagem'}`);
+    log(`entrando com ${alvo.nome || 'o personagem'}`); if (alvo.nome) LS.set('t.equip.' + alvo.nome, 0);
     alvo.b.click(); await sleep(1500);
     // se o jogo disser que outro personagem da conta está no mundo, entra nele
     if (/already in the world|já está no mundo/i.test(document.body.innerText)) { const outro = chars.find(c => c !== alvo); outro?.b.click(); }
@@ -1193,6 +1193,18 @@
           log(`boss passou: ${antes} está sem energia, sigo com ${nome}`);
         } }
       // rotinas de tempos em tempos
+      // Equipamento: a cada 20 min (e logo depois de uma morte)
+      if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 20 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
+        LS.set('t.equip.' + nome, Date.now());
+        const st = await verificarEquipamento();
+        if (st === 'falta') { /* v5.5.2: sem arma/peito NUNCA caça (morreu várias vezes e perdeu níveis na noite de 29/11). Compra já foi tentada; sem estoque -> sai da caça e passa a vez */
+          LS.set('semEquip.' + nome, Date.now());
+          if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click();
+          if (LS.get('chars', []).length > 1) { log(`${nome} sem equipamento e a loja não tem: passo a vez a outro personagem (volto em ~2 h)`); LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); }
+          return; }
+        if (st === 'reparou') return;
+      }
+      if (LS.get('semEquip.' + nome, 0) > Date.now() - 2 * 36e5 && cfg.checarEquipamento !== false) { if (cacando()) await sairDaCacaEsperar(); return; } /* v5.5.2 */
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
       // estoque dos workers enche em 12 h: se passaram 8 h sem coletar e não estou em grupo, vou coletar
@@ -1245,13 +1257,6 @@
             pedidoPendente = { lider: liderMissoes(), t: Date.now() }; return;
           }
         }
-      }
-      // Equipamento: a cada 20 min (e logo depois de uma morte)
-      if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 20 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
-        LS.set('t.equip.' + nome, Date.now());
-        const st = await verificarEquipamento();
-        if (st === 'falta') return; // continua com o personagem (você pediu para não deslogar); tenta de novo em 20 min
-        if (st === 'reparou') return;
       }
       // Hunting bot: configura no começo de cada caçada e a cada 1 h
       if (cfg.configurarBot !== false && cacando() && Date.now() - LS.get('t.bot.' + nome, 0) > 60 * 60e3) { LS.set('t.bot.' + nome, Date.now()); try { await configurarBot(); } catch (e) { log('hunting bot: ' + e.message); } }
@@ -1365,7 +1370,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.61,
+    version: 5.62,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
