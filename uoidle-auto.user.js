@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.6.5
+// @version      5.6.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -957,7 +957,7 @@
   const workersDaLoja = { farmbuy: ['mina'], tailor: ['fazenda', 'couro'], carpenter: ['lenhador'] }; // material de cada ofício: lingotes / algodão+couro / madeira
   const padroesPadrao = (classe, faltando) => {
     const w = /warrior|guerreiro/.test(classe) ? ['farmbuy', /^katana$/i] : /ranger|archer|arqueiro/.test(classe) ? ['carpenter', /composite bow|^bow/i] : ['carpenter', /gnarled staff|quarter ?staff|black staff|^staff/i];
-    const c = /warrior|guerreiro/.test(classe) ? ['farmbuy', /^platemail$|plate.*(tunic|chest)|breastplate/i] : ['tailor', /studded tunic|leather tunic|tunic/i];
+    const c = /warrior|guerreiro/.test(classe) ? ['farmbuy', /^platemail$|plate.*(tunic|chest)|breastplate/i] : ['tailor', /studded tunic|leather tunic|tunic|robe/i];
     const o = []; if (faltando.includes('arma')) o.push(w); if (faltando.includes('armadura do peito')) o.push(c); return o; // [npc, regex]
   };
   const verificarEquipamento = async () => {
@@ -979,16 +979,9 @@
       if (faltando.length) { log(`ALERTA: ${nome} está sem ${faltando.join(' e ')}: repondo (ouro + material)`); badge(`⚠ ${nome} sem ${faltando.join(' e ')}`); }
       if (cfg.comprarReposicao !== false && Date.now() - LS.get('t.reposicao.' + nome, 0) > 30 * 60e3) {
         LS.set('t.reposicao.' + nome, Date.now());
-        // 1º: repõe exatamente o que o Build A lista como perdido (assim o clique no build veste); 2º: padrão da classe para arma/peito
-        const alvos = faltaBuild.map(n => ({ nome: n, regex: new RegExp('^' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') }));
+        // v5.6.6: compra SÓ o mínimo que falta (arma e/ou peito), uma visita por loja, na loja certa. As demais peças do Build A só são avisadas no log.
         const comprados = [];
-        for (const lj of ['farmbuy', 'tailor', 'carpenter']) {
-          const pend = alvos.filter(a => !comprados.includes(a.nome)); if (!pend.length) break;
-          const ok = await comprarNoNpc(lj, pend.map(a => a.regex)); ok.forEach(o => { const a = pend.find(x => x.regex.test(o)); if (a) comprados.push(a.nome); });
-        }
-        if (faltando.length && comprados.length < alvos.length + (alvos.length ? 0 : 1)) {
-          for (const [lj, re] of padroesPadrao(classe, faltando)) { const ok = await comprarNoNpc(lj, [re]); comprados.push(...ok); }
-        }
+        for (const [lj, re] of padroesPadrao(classe, faltando)) { const ok = await comprarNoNpc(lj, [re]); comprados.push(...ok); }
         if (comprados.length) {
           await vestirBuild('A'); const depois = await lerEquipamento();
           const aindaFalta = !depois || ((faltando.includes('arma') && !depois.some(i => ['1', '2'].includes(i.camada) && i.nome && i.dur !== 0)) || (faltando.includes('armadura do peito') && !depois.some(i => ['13', '22'].includes(i.camada) && i.nome && i.dur !== 0)));
@@ -1544,7 +1537,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.75,
+    version: 5.76,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
