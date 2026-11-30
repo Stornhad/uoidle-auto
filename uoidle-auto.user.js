@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.6.3
+// @version      5.6.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -945,7 +945,7 @@
       if (!(await abrirBuilds())) return null;
       const A = q('[data-build="A"]'); const t = A?.getAttribute('title') || ''; q('[data-equipamento-fechar]')?.click(); await sleep(300);
       if (!A || !A.classList.contains('tem')) return null;
-      return t.split('\n').map(x => x.trim()).filter(Boolean).map(l => ({ nome: l.replace(/\s*\(not with you\)\s*$/i, '').trim(), falta: /\(not with you\)/i.test(l) })).filter(x => x.nome);
+      return t.split('\n').map(x => x.trim()).filter(Boolean).map(l => ({ nome: l.replace(/\s*\(not with you\)\s*$/i, '').trim(), falta: /\(not with you\)/i.test(l) })).filter(x => x.nome && /[a-z]{3}/i.test(x.nome));
     } catch (e) { return null; }
   };
   const workersDaLoja = { farmbuy: ['mina'], tailor: ['fazenda', 'couro'], carpenter: ['lenhador'] }; // material de cada ofício: lingotes / algodão+couro / madeira
@@ -1538,7 +1538,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.73,
+    version: 5.74,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
