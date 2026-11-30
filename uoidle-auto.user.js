@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.0
+// @version      5.5.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1185,6 +1185,7 @@
       // depois do boss, devolve a conta para quem estava jogando antes dele (se ainda tiver energia)
       { const ab = LS.get('antesDoBoss', null); const antes = typeof ab === 'string' ? ab : ab?.nome, ate = typeof ab === 'string' ? 0 : (ab?.ate || 0);
         if (antes && antes === nome) LS.set('antesDoBoss', null);
+        else if (antes && ate && Date.now() > ate + 40 * 60e3) { LS.set('antesDoBoss', null); log(`volta pós-boss para ${antes} expirou (antiga): sigo com ${nome}`); } /* v5.5.1: marca velha não puxa mais para outro personagem */
         // só depois que o boss começou e a janela dele fechou (antes disso, "fora da janela" é o pré-boss — bug da v5.0.10)
         else if (antes && nome && !noBoss && Date.now() > ate && !janelaBoss() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
           const z = LS.get('zerados', {})[antes]; LS.set('antesDoBoss', null);
@@ -1364,7 +1365,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.6,
+    version: 5.61,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
