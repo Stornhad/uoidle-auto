@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.6.2
+// @version      5.6.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -109,7 +109,7 @@
   const morreuEm = fam => { const m = (LS.get('mortes', {})[nomePersonagem()] || {})[fam]; return !!m && m > Date.now() - 12 * 36e5; };
   const rendeBaixo = (fam, solo) => { if (morreuEm(fam)) return true; const t = taxasXP(solo), v = Object.values(t); if (t[fam] == null || v.length < 2) return false; return t[fam] < Math.max(...v) * (cfg.fatorXPRuim ?? 0.5); };
   // Melhor caçada própria para o nível: maior nível recomendado <= nível + margem
-  const tetoSolo = nivel => nivel + (ehFragilClasse(classeAtual()) && cfg.tankObrigatorio !== false ? (cfg.margemSoloFragil ?? -15) : cfg.margemSolo);
+  const tetoSolo = nivel => nivel + (ehFragilClasse(classeEfetiva()) && cfg.tankObrigatorio !== false ? (cfg.margemSoloFragil ?? -15) : cfg.margemSolo);
   const melhorCaca = (nivel) => {
     if (cfg.cacaFixa?.monstro) { const fam = familiaDoMonstro(cfg.cacaFixa.monstro) || familiaDoMonstro(cfg.cacaFixa.monstro.replace(/([a-z])([A-Z])/g, '$1 $2')); return { fam: fam || cfg.cacaFixa.monstro, card: slug(cfg.cacaFixa.monstro), dif: cfg.cacaFixa.dif || 'facil', rec: fam ? recEfetivo(fam, cfg.cacaFixa.dif || 'facil') : 0, fixa: true }; }
     // 1º: caçada de missão aberta da guilda que caiba no nível (card com o nome de uma criatura da missão)
@@ -231,8 +231,11 @@
     const vm = (k.querySelector('.party-barra-vida')?.getAttribute('title') || '').match(/(\d+)\s*\/\s*(\d+)/);
     return { nome, classe, nivel, vida: vm ? +vm[1] : null };
   });
+  const classeEfetiva = () => { const n = nomePersonagem(); return classeAtual() || ((LS.get('chars', []).find(c => c.nome === n) || {}).classe || '').toLowerCase() || (cfg.classesAmigos || {})[n] || 'mage'; }; // desconhecida = frágil (falha para o lado seguro)
+  const sairDoGrupo = async () => { try { await abrirGrupo(); } catch (e) {} for (let i = 0; i < 3 && (q('.party-sair') || emGrupo()); i++) { q('.party-sair')?.click(); await sleep(900); } return !q('.party-sair'); };
+  const portaoAberto = () => { const n = nomePersonagem(); return !!n && (LS.get('portao.' + n, 0) > 0 || LS.get('semEquip.' + n, 0) > Date.now() - 2 * 36e5 || LS.get('parado.' + n, 0) > Date.now() - 3 * 36e5); };
   const ehFragilClasse = c => /mage|mago|ranger|archer|arqueiro/.test(String(c || '').toLowerCase());
-  const temTankNoGrupo = () => membrosGrupo().some(m => m.classe === 'warrior' && m.nome !== nomePersonagem() && m.vida !== 0);
+  const temTankNoGrupo = () => { const m = membrosGrupo(); return m.some(x => !x.classe || (/warrior|guerreiro|paladin/.test(x.classe) && x.nome !== nomePersonagem() && x.vida !== 0)); }; // classe ainda sem ícone = indeterminado: conta como tank (não age)
   const ouroAtual = () => { const t = (q('.chrome-id-moeda')?.innerText || '').replace(/[^\d]/g, ''); return t ? +t : null; };
   const energiaZerada = () => { const e = q('.chrome-id-energia-tempo'); if (!e) return false; const t = e.innerText.trim(); return /^0\s*(min|h)?$/i.test(t) || /^0\s*h\s*0\s*min$/i.test(t) || /sem energia|no energy|out of energy/i.test(t); };
   const energiaMin = () => { const t = q('.chrome-id-energia-tempo')?.innerText || ''; const h = +(t.match(/(\d+)\s*h/) || [0, 0])[1]; const m = +(t.match(/(\d+)\s*min/) || [0, 0])[1]; return t ? h * 60 + m : null; };
@@ -346,6 +349,7 @@
     const a = LS.get('ajusteMorte', {}); const atual = ajusteChar(); a[nome] = { v: Math.min(30, atual + 5), t: agora }; LS.set('ajusteMorte', a);
     const nFam = hist.filter(x => x.fam === fam).length;
     if (nFam >= 2) { const mm = LS.get('mortes', {}); mm[nome] = mm[nome] || {}; mm[nome][fam] = agora; LS.set('mortes', mm); } // rede de segurança: 2 mortes na mesma família = evita por 12 h
+    { const ug = LS.get('ultimoGrupo', {}); if (ug.lider && !ehMeu(ug.lider)) { const lr = LS.get('liderRuim', {}); lr[ug.lider] = agora; LS.set('liderRuim', lr); } }
     LS.set('mortes.recente', agora); LS.set('portao.' + nome, agora); LS.set('ultimoGrupo', {});
     log(`${simulada ? '[SIMULADA] ' : ''}MORTE (log do jogo): ${nome} morreu para ${monstro || '?'}${xp ? `, -${xp} XP` : ''}${nvAntes ? `, nível ${nvAntes}→${nvDepois}` : ''}. Folga de nível +${a[nome].v}; ${nFam} morte(s) em ${fam}/12 h${nFam >= 2 ? ' → família evitada por 12 h' : ''}; equipamento será conferido antes de voltar`);
   };
@@ -362,14 +366,11 @@
       const det = (linhas[i + 1] || '').match(/morreu \(.*?\)\.\s*([\d.]+)\s*XP(?:.*?(\d+)\s*[→>-]+\s*(\d+))?/i) || (linhas[i + 1] || '').match(/morreu \(.*?\)\.\s*([\d.]+)\s*XP/i);
       mortes.push({ hm: m[1], monstro: m[2], xp: det ? det[1] : '', a: det && det[2], d: det && det[3] });
     }
-    const chave = LS.get('mortes.vistas.' + nome, null); // {hm, n}: última morte processada e quantas já havia nesse minuto
-    const novas = []; const cont = {};
-    for (const mo of mortes) { cont[mo.hm] = (cont[mo.hm] || 0) + 1; mo.n = cont[mo.hm]; }
-    if (!chave) { if (mortes.length) LS.set('mortes.vistas.' + nome, { hm: mortes[mortes.length - 1].hm, n: mortes[mortes.length - 1].n }); return; } // 1ª leitura: só marca o que já existia
-    const min = h => { const [H, M] = h.split(':').map(Number); return H * 60 + M; };
-    for (const mo of mortes) { const dm = min(mo.hm) - min(chave.hm); const depois = dm > 0 ? dm < 720 : dm < -720 ? true : (dm === 0 && mo.n > chave.n); if (depois) novas.push(mo); }
-    if (!novas.length) return;
-    const ult = novas[novas.length - 1]; LS.set('mortes.vistas.' + nome, { hm: ult.hm, n: ult.n });
+    const vistas = LS.get('mortes.sig.' + nome, null); const agora = Date.now(), cont = {};
+    for (const mo of mortes) { cont[mo.hm + '|' + mo.monstro] = (cont[mo.hm + '|' + mo.monstro] || 0) + 1; mo.sig = mo.hm + '|' + mo.monstro + '|' + cont[mo.hm + '|' + mo.monstro]; }
+    if (!vistas) { LS.set('mortes.sig.' + nome, mortes.map(m => ({ s: m.sig, t: agora }))); return; } // 1ª leitura (mesmo com log vazio): só marca o que já existia
+    const conhecidas = new Set(vistas.map(v => v.s)); const novas = mortes.filter(m => !conhecidas.has(m.sig));
+    LS.set('mortes.sig.' + nome, vistas.filter(v => agora - v.t < 24 * 36e5).concat(novas.map(m => ({ s: m.sig, t: agora }))));
     for (const mo of novas) processarMorte(nome, mo.monstro, mo.xp, mo.a, mo.d, false);
   };
   let tpHist = [];
@@ -818,7 +819,7 @@
     const bau = q('.boss-bau-fechar'); if (bau) { bau.click(); await sleep(300); }
 
     for (const b of qa('button')) {
-      if (!/^(Accept|Aceitar)$/.test(b.innerText.trim())) continue;
+      if (!/^(Accept|Aceitar)$/.test(b.innerText.trim()) || portaoAberto()) continue;
       const ctx = (b.closest('[class*=gump],[class*=hunt],[class*=party],[class*=ask],[class*=lfg]') || b.parentElement).innerText;
       if (/join|party|hunt|grupo|caçada|mystic flame|chama/i.test(ctx) && !/trade|troca|guild|guilda|friend|amigo/i.test(ctx)) {
         b.click(); log('aceitou pedido/convite de grupo'); await sleep(500);
@@ -827,11 +828,11 @@
     // a janela do grupo recolhida ("5/6 in party") esconde os nomes e a ★ do líder: deixa no modo que mostra os membros
     const dobrar = q('.party-sair')?.closest('.gump-frame')?.querySelector('.party-dobrar[data-party-modo="strip"]');
     if (dobrar) { dobrar.click(); await sleep(400); }
-    const tp = btnTxt(/^(Teleport|Teleportar)$/);
+    const tp = portaoAberto() ? null : btnTxt(/^(Teleport|Teleportar)$/);
     if (tp) {
       /* v5.5.3: disjuntor contra ciclo de morte (morre -> volta ao líder -> morre). 4 teleportes em 4 min = sai do grupo e da caçada */
       const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3); tpHist.push(agora);
-      if (tpHist.length >= 4) { tpHist = []; log(`ALERTA: ${nomePersonagem()} ficou voltando ao líder várias vezes (ciclo de morte?): saindo do grupo e da caçada`); q('.party-sair')?.click(); await sleep(1500); await sairDaCacaEsperar(); LS.set('semEquip.' + nomePersonagem(), 0); LS.set('t.cicloMorte', agora); return; }
+      if (tpHist.length >= 4) { tpHist = []; log(`ALERTA: ${nomePersonagem()} ficou voltando ao líder várias vezes (ciclo de morte?): saindo do grupo e da caçada`); await sairDoGrupo(); await sairDaCacaEsperar(); LS.set('parado.' + nomePersonagem(), agora); LS.set('t.cicloMorte', agora); return; }
       tp.click(); log('teleportou para o líder'); await sleep(1500);
     }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
@@ -923,12 +924,13 @@
         slot.click(); await sleep(350);
         const txt = w.querySelector('.virtude-painel')?.innerText.replace(/\s+/g, ' ') || '';
         const nome = (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || String(id);
-        const ativa = slot.dataset.ativa === '1';
+        const ativa = slot.dataset.ativa === '1' || /(?:Active|Ativ[oa])\s*[\u2014\u2013-]\s*\d/i.test(txt);
         const mt = txt.match(/(?:Active|Ativ[oa])\s*[\u2014\u2013:\-]?\s*((?:\d+\s*(?:d|h|min|m)\s*)+)/i); let restMin = 0;
         if (ativa && mt) { const g = u => +((mt[1].match(new RegExp('(\\d+)\\s*' + u + '(?![a-z])', 'i')) || [])[1] || 0); restMin = g('d') * 1440 + g('h') * 60 + g('min') + g('m'); }
         else if (ativa) restMin = 9999; // ativa sem contagem (ex.: Compassion "até morrer"): nunca renovar às cegas
         if (ativa && restMin > 20) continue;
         const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
+        { const og = ouroAtual(); if (og != null && og - custo < (cfg.reservaOuro ?? 30000)) { log(`virtude ${nome}: ouro ${og} - ${custo} abaixo da reserva (${cfg.reservaOuro ?? 30000}) para equipamento, não ativei`); continue; } }
         if (custo > tetoOuro) { log(`virtude ${nome}: custo ${custo} acima do teto (${tetoOuro}), não ativei`); continue; }
         const b = [...w.querySelectorAll('.virtude-painel button')].find(x => /^(Activate|Renew|Ativar|Renovar)/i.test(x.innerText.trim()));
         if (!b || b.disabled) { log(`virtude ${nome}: botão indisponível (sem ouro?)`); continue; }
@@ -953,13 +955,16 @@
     const o = []; if (faltando.includes('arma')) o.push(w); if (faltando.includes('armadura do peito')) o.push(c); return o; // [npc, regex]
   };
   const verificarEquipamento = async () => {
-    const itens = await lerEquipamento(); if (!itens) return false;
+    const itens = await lerEquipamento(); if (!itens) { log('equipamento: leitura falhou (mantendo trava)'); return 'falha'; }
     const nome = nomePersonagem(), classe = ((LS.get('chars', []).find(c => c.nome === nome) || {}).classe || classeAtual() || '').toLowerCase();
     const tem = c => itens.some(i => i.camada === String(c) && i.nome);
     const faltando = [];
     /* v5.6.0: TODAS as classes precisam de arma e peito (mago: cajado — a skill de mace fighting revida; e armadura) */
-    if (!tem(1) && !tem(2)) faltando.push('arma');
-    if (!tem(13) && !tem(22) && !tem(5)) faltando.push('armadura do peito');
+    const vivo = c => itens.some(i => i.camada === String(c) && i.nome && !(i.dur === 0));
+    const ehMago = /mage|mago/.test(classe);
+    if (!vivo(1) && !vivo(2)) faltando.push('arma');
+    else if (ehMago && !itens.some(i => ['1', '2'].includes(i.camada) && i.nome && i.dur !== 0 && /staff|mace|club|wand|scepter|cajado/i.test(i.nome))) faltando.push('arma');
+    if (!vivo(13) && !vivo(22)) faltando.push('armadura do peito');
     log(`equip ${nome}: ` + (itens.filter(i => i.nome).map(i => `${i.nome} ${i.dur ?? '?'}/${i.durMax ?? '?'}`).join(', ') || 'NADA vestido'));
     const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.4));
     const build = await lerBuildA(); const faltaBuild = (build || []).filter(x => x.falta).map(x => x.nome);
@@ -980,7 +985,7 @@
         }
         if (comprados.length) {
           await vestirBuild('A'); const depois = await lerEquipamento();
-          const aindaFalta = depois && ((faltando.includes('arma') && !depois.some(i => ['1', '2'].includes(i.camada) && i.nome)) || (faltando.includes('armadura do peito') && !depois.some(i => ['13', '22', '5'].includes(i.camada) && i.nome)));
+          const aindaFalta = !depois || ((faltando.includes('arma') && !depois.some(i => ['1', '2'].includes(i.camada) && i.nome && i.dur !== 0)) || (faltando.includes('armadura do peito') && !depois.some(i => ['13', '22'].includes(i.camada) && i.nome && i.dur !== 0)));
           if (!aindaFalta) { log(`comprei e vesti ${comprados.join(', ')} (build A)`); LS.set('portao.' + nome, 0); return 'reparou'; }
           log(`ALERTA: comprei ${comprados.join(', ')} para ${nome}, mas o build A não tem essa peça: vista uma vez (arrastando) para o script salvar o build e repor sozinho`);
         } else if (faltando.length) log(`reposição de ${nome}: não consegui comprar (material, ouro ou loja sem a peça): veja as linhas "reposição:" acima`);
@@ -1094,7 +1099,7 @@
       && (x.meu || !(LS.get('liderRuim', {})[x.lider] > Date.now() - 60 * 60e3)) // não aceitou / não começou a caçada: ignora por 1 h
       && (x.meu || !rendeBaixo(familiaDoMonstro(x.monstro), false)));
     // prioriza: amigos/guilda; depois caçada de missão da guilda; depois mais perto do seu nível; depois mais gente
-    const fragil = ehFragilClasse(classeAtual()) && cfg.tankObrigatorio !== false;
+    const fragil = ehFragilClasse(classeEfetiva()) && cfg.tankObrigatorio !== false;
     cards.sort((a, b) => (fragil ? (b.tank - a.tank) : 0) || (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n);
     return cards[0];
   };
@@ -1264,7 +1269,7 @@
   const personagemDoBoss = () => {
     const chars = LS.get('chars', []), nome = nomePersonagem(), zs = LS.get('zerados', {});
     const temEnergia = c => c.nome === nome ? (energiaMin() ?? 0) > 5 : !(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3);
-    const livres = chars.filter(temEnergia);
+    const livres = chars.filter(c => temEnergia(c) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5) && !(LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5));
     return livres.find(c => c.nome === cfg.personagemGauntlet) || livres.sort((a, b) => b.nivel - a.nivel)[0] || null;
   };
   const tick = async () => {
@@ -1287,6 +1292,7 @@
       }
       tentativasConexao = 0;
       if (!souDono()) { badge('outra aba já controla esta conta — esta está em espera'); return; }
+      { const nm0 = nomePersonagem(); if (nm0 && Date.now() - LS.get('t.mortesLog', 0) > 45e3) { LS.set('t.mortesLog', Date.now()); try { await lerMortesLog(); } catch (e) { log('leitura do log de mortes falhou: ' + e.message); } } }
       await tratarPrompts();
       { const { h, m, s } = brt();
         if (cfg.boss && HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 40 && cacando() && Date.now() - LS.get('t.saiuPreBoss', 0) > 10 * 60e3) {
@@ -1334,34 +1340,35 @@
           LS.set('prog.' + nome, { v: pr, t: Date.now() });
         }
         if (nome && LS.get('parado.' + nome, 0) > Date.now() - 3 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } }
-      if (cfg.manterVirtudes !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
+      if (cfg.manterVirtudes !== false && nome && !janelaBoss() && !LS.get('portao.' + nome, 0) && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
       // Equipamento: a cada 20 min (e logo depois de uma morte)
-      if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
+      if (cfg.checarEquipamento !== false && (!janelaBoss() || LS.get('portao.' + nome, 0)) && (Date.now() - LS.get('t.equip.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0) || (LS.get('portao.' + nome, 0) && Date.now() - LS.get('t.equip.' + nome, 0) > 60e3))) {
         LS.set('t.equip.' + nome, Date.now());
         const st = await verificarEquipamento();
+        if (st === 'falha') { if (cacando()) await sairDaCacaEsperar(); return; }
         if (st === 'falta') { /* v5.5.2: sem arma/peito NUNCA caça (morreu várias vezes e perdeu níveis na noite de 29/11). Compra já foi tentada; sem estoque -> sai da caça e passa a vez */
           LS.set('semEquip.' + nome, Date.now());
-          if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click();
+          if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) await sairDoGrupo();
           if (LS.get('chars', []).length > 1) { log(`${nome} sem equipamento e a loja não tem: passo a vez a outro personagem (volto em ~2 h)`); LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); }
           return; }
         if (st === 'reparou') return;
       }
       /* v5.6.0 REGRA DO TANK: mago/arqueiro só ficam em grupo com guerreiro. Sem tank só caçam sozinhos em caçada com rec <= nível - 15 e família sem morte. */
-      if (cfg.tankObrigatorio !== false && nome && cacando() && ehFragilClasse(classeAtual())) {
+      if (cfg.tankObrigatorio !== false && nome && cacando() && ehFragilClasse(classeEfetiva())) {
         const nv = nivelPersonagem(), rec = conferirCacaAtual(), fam = (() => { const t = qa('.hunt-trio-nome').map(n => n.innerText.trim()).filter(Boolean); return t.length ? (t.map(familiaDoMonstro).find(Boolean) || t[0]) : null; })();
         const mem = membrosGrupo(), noGrupo = !!q('.party-sair');
         // só age com leitura confiável: grupo com membros lidos (e sem guerreiro vivo) ou ausência real de grupo, e com o rec da caçada conhecido
-        const sozinhoOuSemTank = rec != null && ((noGrupo && mem.length > 1 && !temTankNoGrupo()) || (!noGrupo && tamanhoGrupo() <= 1));
+        const sozinhoOuSemTank = rec != null && ((noGrupo && mem.length > 1 && !temTankNoGrupo()) || (!noGrupo && !emGrupo() && tamanhoGrupo() <= 1));
         const soloSeguro = rec != null && nv && rec <= nv + (cfg.margemSoloFragil ?? -15) && !(fam && morreuEm(fam));
         if (sozinhoOuSemTank && !soloSeguro) {
           const d = LS.get('semTankDesde', 0) || Date.now(); if (!LS.get('semTankDesde', 0)) LS.set('semTankDesde', d);
           if (Date.now() - d > 75e3) { // 75 s de carência (o grupo ainda carrega)
             LS.set('semTankDesde', 0); const ug = LS.get('ultimoGrupo', {}); if (ug.lider && !ehMeu(ug.lider)) { const lr = LS.get('liderRuim', {}); lr[ug.lider] = Date.now(); LS.set('liderRuim', lr); }
             log(`${nome} (${classeAtual()}) está ${noGrupo ? 'sem guerreiro no grupo' : 'sozinho'} em caçada rec ${rec ?? '?'} (nível ${nv}): saindo (regra do tank)`);
-            await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click(); await sleep(1500); return;
+            await sairDaCacaEsperar(); if (emGrupo()) await sairDoGrupo(); await sleep(1500); return;
           }
         } else LS.set('semTankDesde', 0);
-      }
+      } else if (LS.get('semTankDesde', 0)) LS.set('semTankDesde', 0);
       if (LS.get('semEquip.' + nome, 0) > Date.now() - 2 * 36e5 && cfg.checarEquipamento !== false) { if (cacando()) await sairDaCacaEsperar(); return; } /* v5.5.2 */
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
@@ -1487,6 +1494,7 @@
         return;
       }
       descansando.avisado = false;
+      if (cfg.checarEquipamento !== false && nome && LS.get('portao.' + nome, 0)) { if (cacando()) await sairDaCacaEsperar(); return; } // portão pós-morte: só caça depois de verificarEquipamento liberar
       await cuidarCaca();
     } catch (e) { log('erro: ' + e.message); }
     finally { ocupado = false; }
@@ -1530,7 +1538,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.72,
+    version: 5.73,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
