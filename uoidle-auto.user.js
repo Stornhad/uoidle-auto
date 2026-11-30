@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.6.1
+// @version      5.6.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1349,13 +1349,15 @@
       /* v5.6.0 REGRA DO TANK: mago/arqueiro só ficam em grupo com guerreiro. Sem tank só caçam sozinhos em caçada com rec <= nível - 15 e família sem morte. */
       if (cfg.tankObrigatorio !== false && nome && cacando() && ehFragilClasse(classeAtual())) {
         const nv = nivelPersonagem(), rec = conferirCacaAtual(), fam = (() => { const t = qa('.hunt-trio-nome').map(n => n.innerText.trim()).filter(Boolean); return t.length ? (t.map(familiaDoMonstro).find(Boolean) || t[0]) : null; })();
+        const mem = membrosGrupo(), noGrupo = !!q('.party-sair');
+        // só age com leitura confiável: grupo com membros lidos (e sem guerreiro vivo) ou ausência real de grupo, e com o rec da caçada conhecido
+        const sozinhoOuSemTank = rec != null && ((noGrupo && mem.length > 1 && !temTankNoGrupo()) || (!noGrupo && tamanhoGrupo() <= 1));
         const soloSeguro = rec != null && nv && rec <= nv + (cfg.margemSoloFragil ?? -15) && !(fam && morreuEm(fam));
-        const sozinhoOuSemTank = tamanhoGrupo() <= 1 || (emGrupo() && membrosGrupo().length > 0 && !temTankNoGrupo());
         if (sozinhoOuSemTank && !soloSeguro) {
           const d = LS.get('semTankDesde', 0) || Date.now(); if (!LS.get('semTankDesde', 0)) LS.set('semTankDesde', d);
           if (Date.now() - d > 75e3) { // 75 s de carência (o grupo ainda carrega)
             LS.set('semTankDesde', 0); const ug = LS.get('ultimoGrupo', {}); if (ug.lider && !ehMeu(ug.lider)) { const lr = LS.get('liderRuim', {}); lr[ug.lider] = Date.now(); LS.set('liderRuim', lr); }
-            log(`${nome} (${classeAtual()}) está ${tamanhoGrupo() <= 1 ? 'sozinho' : 'sem guerreiro no grupo'} em caçada rec ${rec ?? '?'} (nível ${nv}): saindo (regra do tank)`);
+            log(`${nome} (${classeAtual()}) está ${noGrupo ? 'sem guerreiro no grupo' : 'sozinho'} em caçada rec ${rec ?? '?'} (nível ${nv}): saindo (regra do tank)`);
             await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click(); await sleep(1500); return;
           }
         } else LS.set('semTankDesde', 0);
@@ -1528,7 +1530,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.71,
+    version: 5.72,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
