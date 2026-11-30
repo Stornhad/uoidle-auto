@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.6.0
+// @version      5.6.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -924,7 +924,9 @@
         const txt = w.querySelector('.virtude-painel')?.innerText.replace(/\s+/g, ' ') || '';
         const nome = (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || String(id);
         const ativa = slot.dataset.ativa === '1';
-        const m = txt.match(/Active\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*min)?/i); const restMin = ativa && m && (m[1] || m[2]) ? (+m[1] || 0) * 60 + (+m[2] || 0) : (ativa && /until death|até morrer/i.test(txt) ? 9999 : 0);
+        const mt = txt.match(/(?:Active|Ativ[oa])\s*[\u2014\u2013:\-]?\s*((?:\d+\s*(?:d|h|min|m)\s*)+)/i); let restMin = 0;
+        if (ativa && mt) { const g = u => +((mt[1].match(new RegExp('(\\d+)\\s*' + u + '(?![a-z])', 'i')) || [])[1] || 0); restMin = g('d') * 1440 + g('h') * 60 + g('min') + g('m'); }
+        else if (ativa) restMin = 9999; // ativa sem contagem (ex.: Compassion "até morrer"): nunca renovar às cegas
         if (ativa && restMin > 20) continue;
         const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
         if (custo > tetoOuro) { log(`virtude ${nome}: custo ${custo} acima do teto (${tetoOuro}), não ativei`); continue; }
@@ -1526,7 +1528,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.70,
+    version: 5.71,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
