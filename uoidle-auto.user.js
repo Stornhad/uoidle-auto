@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.6.6
+// @version      5.6.7
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1271,10 +1271,12 @@
     const livres = chars.filter(c => temEnergia(c) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5) && !(LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5));
     return livres.find(c => c.nome === cfg.personagemGauntlet) || livres.sort((a, b) => b.nivel - a.nivel)[0] || null;
   };
+  let ocupadoDesde = 0, tickGeracao = 0;
   const tick = async () => {
     ultimoTick = Date.now();
-    if (ocupado) return;
-    ocupado = true;
+    /* v5.6.7 VIGIA: se um passo do tick travar (await que nunca volta), o script inteiro parava em silêncio (MagoMerDin ficou 40 min parada). Após 3 min libera. */
+    if (ocupado) { if (Date.now() - ocupadoDesde < 180e3) return; log(`VIGIA: um passo do script ficou travado por ${Math.round((Date.now() - ocupadoDesde) / 1000)} s; liberando e retomando`); }
+    ocupado = true; ocupadoDesde = Date.now(); const geracao = ++tickGeracao;
     try {
       // só a aba dona da conta reconecta e entra com personagem (duas abas entrando derrubam uma à outra — código 1005)
       if (!souDono()) { badge('outra aba já controla esta conta — esta está em espera (feche-a se não for usar)'); return; }
@@ -1496,7 +1498,7 @@
       if (cfg.checarEquipamento !== false && nome && LS.get('portao.' + nome, 0)) { if (cacando()) await sairDaCacaEsperar(); return; } // portão pós-morte: só caça depois de verificarEquipamento liberar
       await cuidarCaca();
     } catch (e) { log('erro: ' + e.message); }
-    finally { ocupado = false; }
+    finally { if (geracao === tickGeracao) ocupado = false; }
   };
 
   let el = null, rapido = null;
@@ -1537,7 +1539,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.76,
+    version: 5.77,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
