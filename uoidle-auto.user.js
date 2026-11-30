@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.4.1
+// @version      5.5.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -836,6 +836,10 @@
     } catch (e) { log('reposição falhou: ' + e.message); }
     return comprados;
   };
+  // Builds (A/B/C do boneco): salvar o conjunto vestido e reequipar com um clique — funciona por código (arrastar não funciona)
+  const abrirBuilds = async () => { if (!(await abrirBoneco())) return false; const b = q('[data-builds-abrir]'); if (!b) return false; if (b.getAttribute('aria-expanded') !== 'true') { b.click(); await sleep(500); } return !!q('[data-build="A"]'); };
+  const salvarBuild = async (slot = 'A') => { if (!(await abrirBuilds())) return false; const sv = q('[data-build-salvar]'); if (sv.getAttribute('aria-pressed') !== 'true') { sv.click(); await sleep(300); } q(`[data-build="${slot}"]`)?.click(); await sleep(800); LS.set('build.' + nomePersonagem(), Date.now()); log(`equipamento completo salvo no build ${slot}`); return true; };
+  const vestirBuild = async (slot = 'A') => { if (!(await abrirBuilds())) return false; const b = q(`[data-build="${slot}"]`); if (!b || !b.classList.contains('tem')) return false; const sv = q('[data-build-salvar]'); if (sv?.getAttribute('aria-pressed') === 'true') { sv.click(); await sleep(300); } b.click(); await sleep(1500); return true; };
   const verificarEquipamento = async () => {
     const itens = await lerEquipamento(); if (!itens) return false;
     const nome = nomePersonagem(), classe = ((LS.get('chars', []).find(c => c.nome === nome) || {}).classe || classeAtual() || '').toLowerCase();
@@ -845,23 +849,27 @@
     if (/warrior|guerreiro/.test(classe) && !tem(13) && !tem(22) && !tem(5)) faltando.push('armadura do peito');
     const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.3));
     if (faltando.length) {
-      log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (quebrou?). Não vou caçar com ele até você equipar.`);
+      log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (quebrou?): indo ao Ferreiro repor`);
       badge(`⚠ ${nome} sem ${faltando.join(' e ')}`);
-      const z = LS.get('zerados', {}); z[nome] = Date.now() + 9 * 36e5; LS.set('zerados', z); // tira da rotação por ~12 h
-      LS.set('semEquip.' + nome, Date.now());
       // compra a reposição (uma vez a cada 12 h por personagem). Vestir é arrastar: isso fica com você.
-      if (cfg.comprarReposicao !== false && Date.now() - LS.get('t.reposicao.' + nome, 0) > 12 * 36e5) {
+      if (cfg.comprarReposicao !== false && Date.now() - LS.get('t.reposicao.' + nome, 0) > 60 * 60e3) {
         LS.set('t.reposicao.' + nome, Date.now());
         const arma = (cfg.armaReposicao || {})[nome] || (/warrior|guerreiro/.test(classe) ? 'katana' : /ranger|archer|arqueiro/.test(classe) ? 'composite bow|^bow' : '');
         const padroes = [];
         if (faltando.includes('arma') && arma) padroes.push(new RegExp(arma, 'i'));
         if (faltando.includes('armadura do peito')) padroes.push(/^platemail$|plate.*(tunic|chest)|breastplate/i); // no Ferreiro o peitoral se chama só "Platemail"
         const ok = padroes.length ? await comprarNoFerreiro(padroes) : [];
-        if (ok.length) log(`ALERTA: comprei ${ok.join(' e ')} para ${nome}. Está na mochila: arraste para o boneco para equipar.`);
+        if (ok.length) {
+          await vestirBuild('A'); const depois = await lerEquipamento();
+          const aindaFalta = depois && ((faltando.includes('arma') && !depois.some(i => ['1', '2'].includes(i.camada) && i.nome)) || (faltando.includes('armadura do peito') && !depois.some(i => ['13', '22', '5'].includes(i.camada) && i.nome)));
+          if (!aindaFalta) { log(`comprei e vesti ${ok.join(' e ')} (build A)`); return 'reparou'; }
+          log(`ALERTA: comprei ${ok.join(' e ')} para ${nome}, mas não consegui vestir (o build A não tem essa peça). Arraste para o boneco uma vez; depois o script salva o build e repõe sozinho.`);
+        }
       }
       return 'falta';
     }
     LS.set('semEquip.' + nome, 0);
+    if (Date.now() - LS.get('build.' + nome, 0) > 24 * 36e5) await salvarBuild('A');
     if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(); return 'reparou'; }
     return 'ok';
   };
@@ -1241,10 +1249,9 @@
       if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 20 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
         LS.set('t.equip.' + nome, Date.now());
         const st = await verificarEquipamento();
-        if (st === 'falta') { if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click(); if (cfg.trocarPersonagem && LS.get('chars', []).length > 1) { LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); } return; }
+        if (st === 'falta') return; // continua com o personagem (você pediu para não deslogar); tenta de novo em 20 min
         if (st === 'reparou') return;
       }
-      if (LS.get('semEquip.' + nome, 0) > Date.now() - 12 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } // sem arma/armadura: não caça
       // Hunting bot: configura no começo de cada caçada e a cada 1 h
       if (cfg.configurarBot !== false && cacando() && Date.now() - LS.get('t.bot.' + nome, 0) > 60 * 60e3) { LS.set('t.bot.' + nome, Date.now()); try { await configurarBot(); } catch (e) { log('hunting bot: ' + e.message); } }
       // Alarme de XP zero: sai da caçada (e do grupo) e deixa o script escolher de novo
@@ -1357,7 +1364,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.51,
+    version: 5.6,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
