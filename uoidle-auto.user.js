@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.6
+// @version      5.5.7
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -826,6 +826,8 @@
     const comprados = [];
     try {
       if (cacando()) await sairDaCacaEsperar();
+      /* v5.5.7: peças custam OURO + LINGOTES (ex.: Katana 280 gp + 12 lingotes). Os lingotes ficam no worker mineiro até serem coletados; sem eles a compra fica bloqueada. Coleta antes de comprar. */
+      if (cfg.coletarWorkers && !temVip() && Date.now() - LS.get('t.coletaPreCompra', 0) > 20 * 60e3) { LS.set('t.coletaPreCompra', Date.now()); log('reposição: coletando o mineiro antes de comprar (peças custam ouro + lingotes)'); await coletarWorkers(); }
       q('.city-shop-gump .gump-frame-close')?.click(); await sleep(300);
       if (!q('[data-npc]')) { const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); }
       q('[data-npcs-voltar]')?.click(); await sleep(300);
@@ -836,10 +838,10 @@
       for (const re of padroes) {
         let achou = false;
         for (const cel of qa('.city-shop-gump .city-shop-cell[data-loja-item]')) {
-          if (cel.classList.contains('is-locked')) continue;
           cel.click(); await sleep(350);
           const det = q('.city-shop-gump .city-shop-detail'), nomeItem = (det?.innerText || '').split('\n')[0].trim();
           if (!re.test(nomeItem)) continue;
+          if (cel.classList.contains('is-locked')) { log(`reposição: ${nomeItem} BLOQUEADO na loja (faltam lingotes ou skill): ${(det?.innerText || '').replace(/\s+/g, ' ').slice(0, 90)}`); achou = true; break; }
           const b = det.querySelector('.city-shop-action'); if (!b || b.disabled) { log(`reposição: não deu para comprar ${nomeItem} (ouro?)`); achou = true; break; }
           b.click(); await sleep(1200); comprados.push(nomeItem); achou = true; break;
         }
@@ -1430,7 +1432,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.66,
+    version: 5.67,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
