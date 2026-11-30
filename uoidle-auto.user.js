@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.4
+// @version      5.5.5
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -726,7 +726,7 @@
       if (forcar && chars.some(c => c.nome === forcar)) { alvo = chars.find(c => c.nome === forcar); LS.set('forcar', null); }
       else if (LS.get('escolher', false)) {
         // prefere quem não está zerado (ou o que zerou há mais tempo); empate -> maior nível
-        const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !(LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5));
+        const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !(LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5));
         alvo = livres.sort((a, b) => cfg.rotacaoMenorNivel === false ? b.nivel - a.nivel : a.nivel - b.nivel)[0] || chars.slice().sort((a, b) => b.nivel - a.nivel)[0]; // menor nível primeiro: sobe mais níveis por hora nos grupos fortes
       } else alvo = chars.find(c => c.nome === ativo) || chars[0];
     }
@@ -1207,6 +1207,24 @@
           log(`boss passou: ${antes} está sem energia, sigo com ${nome}`);
         } }
       // rotinas de tempos em tempos
+      /* v5.5.5 DISJUNTOR DE PERDA DE XP: compara com o último valor guardado do personagem (sobrevive a trocar de caçada e de sessão). 2 mortes em 1 h (>=60% de nível) ou queda de 1 nível = para 3 h e passa a vez. */
+      { const pr = progresso(); if (nome && pr != null && pr > 0) {
+          const u = LS.get('prog.' + nome, null);
+          if (u && Date.now() - u.t < 6 * 36e5 && pr < u.v - 0.03) {
+            const pp = LS.get('perdas.' + nome, []).filter(x => Date.now() - x.t < 36e5); pp.push({ t: Date.now(), v: u.v - pr }); LS.set('perdas.' + nome, pp);
+            const total = pp.reduce((a, x) => a + x.v, 0);
+            log(`PERDA DE XP: ${nome} caiu ${((u.v - pr) * 100).toFixed(0)}% de nível (última hora: ${(total * 100).toFixed(0)}%)`);
+            if (total >= 0.6 || u.v - pr >= 1) {
+              LS.set('parado.' + nome, Date.now()); log(`ALERTA: ${nome} perdeu XP demais: parando por 3 h e passando a vez`);
+              if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) q('.party-sair')?.click();
+              LS.set('prog.' + nome, { v: pr, t: Date.now() });
+              if (LS.get('chars', []).length > 1) { LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); }
+              return;
+            }
+          }
+          LS.set('prog.' + nome, { v: pr, t: Date.now() });
+        }
+        if (nome && LS.get('parado.' + nome, 0) > Date.now() - 3 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } }
       // Equipamento: a cada 20 min (e logo depois de uma morte)
       if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
         LS.set('t.equip.' + nome, Date.now());
@@ -1386,7 +1404,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.64,
+    version: 5.65,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
