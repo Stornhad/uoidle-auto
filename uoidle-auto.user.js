@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.4.0
+// @version      5.4.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -855,7 +855,7 @@
         const arma = (cfg.armaReposicao || {})[nome] || (/warrior|guerreiro/.test(classe) ? 'katana' : /ranger|archer|arqueiro/.test(classe) ? 'composite bow|^bow' : '');
         const padroes = [];
         if (faltando.includes('arma') && arma) padroes.push(new RegExp(arma, 'i'));
-        if (faltando.includes('armadura do peito')) padroes.push(/plate.*(tunic|chest)|breastplate/i);
+        if (faltando.includes('armadura do peito')) padroes.push(/^platemail$|plate.*(tunic|chest)|breastplate/i); // no Ferreiro o peitoral se chama só "Platemail"
         const ok = padroes.length ? await comprarNoFerreiro(padroes) : [];
         if (ok.length) log(`ALERTA: comprei ${ok.join(' e ')} para ${nome}. Está na mochila: arraste para o boneco para equipar.`);
       }
@@ -1357,7 +1357,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.5,
+    version: 5.51,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
