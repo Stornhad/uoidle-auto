@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.3.2
+// @version      5.4.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -866,6 +866,45 @@
     return 'ok';
   };
 
+  // =====================================================================
+  // HUNTING BOT (painel do jogo): configura por classe durante a caçada
+  // guerreiro: Equilibrado, alvo mais próximo, sai se sem bandagem/mochila cheia, não segue ninguém (tanque)
+  // mago: Equilibrado, alvo menor vida %, sai se sem poção de cura/mochila cheia, segue o guerreiro do grupo
+  // personagem 15+ níveis abaixo do mais alto do grupo: Defensivo
+  // =====================================================================
+  const configurarBot = async () => {
+    const nome = nomePersonagem(), classe = ((LS.get('chars', []).find(c => c.nome === nome) || {}).classe || classeAtual() || '').toLowerCase();
+    const mago = /mage|mago/.test(classe), guerreiro = /warrior|guerreiro/.test(classe);
+    const t = q('[data-hunt-toggle=bot]'); if (!t) return false;
+    let bx = qa('.hunt-coluna-extra').find(e => /HUNTING BOT/i.test(e.innerText));
+    if (!bx) { t.click(); await sleep(800); bx = qa('.hunt-coluna-extra').find(e => /HUNTING BOT/i.test(e.innerText)); }
+    if (!bx) return false;
+    for (const h of qa('button.bot-card-head', bx)) if (/▸/.test(h.innerText)) { h.click(); await sleep(350); }
+    const botao = re => [...bx.querySelectorAll('button')].find(b => re.test(b.innerText.trim()));
+    const nivelMeu = nivelPersonagem() || 0;
+    const niveis = [...(q('.party-sair')?.closest('.gump-frame')?.innerText || '').matchAll(/Lv\.\s*(\d+)/g)].map(m => +m[1]);
+    const fraco = niveis.length > 1 && Math.max(...niveis) - nivelMeu >= 15;
+    const feito = [];
+    const ataque = fraco ? /^Defensive$/i : /^Balanced$/i; const ba = botao(ataque); if (ba && !/is-on|active|selected/.test(ba.className) && ba.getAttribute('aria-pressed') !== 'true') { ba.click(); feito.push(ba.innerText.trim()); await sleep(250); }
+    const alvo = mago ? /^Lowest health %$/i : /^Nearest$/i; const bt = botao(alvo); if (bt && !/is-on|active|selected/.test(bt.className) && bt.getAttribute('aria-pressed') !== 'true') { bt.click(); feito.push(bt.innerText.trim()); await sleep(250); }
+    const regras = { 'a non-leader ally dies': false, 'the leader dies': true, 'someone leaves the party': false, 'out of heal potions': mago, 'out of bandages': !mago, 'overloaded or full pack': true, 'accept everything from the leader': true };
+    for (const sw of bx.querySelectorAll('[role=switch], .bot-toggle')) {
+      const lab = (document.getElementById(sw.getAttribute('aria-labelledby') || '')?.innerText || sw.closest('label,div')?.innerText || '').trim().toLowerCase();
+      const k = Object.keys(regras).find(x => lab.startsWith(x)); if (!k) continue;
+      const on = sw.getAttribute('aria-checked') === 'true' || sw.classList.contains('is-on');
+      if (on !== regras[k]) { sw.click(); feito.push(`${k}: ${regras[k] ? 'ON' : 'OFF'}`); await sleep(250); }
+    }
+    // seguir: mago segue um guerreiro do grupo (ou o líder); guerreiro fica nos monstros
+    const opcoes = [...bx.querySelectorAll('button, [role=option]')].filter(b => /—|None \(stay on mobs\)/.test(b.innerText));
+    if (opcoes.length) {
+      const queroSeguir = guerreiro ? opcoes.find(b => /^None/i.test(b.innerText.trim())) : (opcoes.find(b => /Warrior/i.test(b.innerText) && !b.innerText.includes(nome)) || opcoes.find(b => /\(leader\)/i.test(b.innerText) && !b.innerText.includes(nome)));
+      if (queroSeguir && !/is-on|active|selected/.test(queroSeguir.className) && queroSeguir.getAttribute('aria-pressed') !== 'true') { queroSeguir.click(); feito.push('seguir: ' + queroSeguir.innerText.trim().slice(0, 30)); await sleep(250); }
+    }
+    t.click(); // fecha o painel
+    if (feito.length) log(`hunting bot ajustado (${guerreiro ? 'guerreiro' : mago ? 'mago' : classe}${fraco ? ', nível baixo no grupo' : ''}): ${feito.join(', ')}`);
+    return true;
+  };
+
   const cuidarBoss = async () => {
     if (!cfg.boss || !janelaBoss()) { tentBoss = 0; return false; }
     if (!q('.boss-acoes') && !q('.boss-info')) { q('.chrome-id-boss')?.click(); await sleep(600); }
@@ -952,7 +991,7 @@
       } else log('botão de caçada pública não encontrado, iniciando mesmo assim');
     }
     const start = q('.hunt-start'); if (start) { start.click(); await sleep(1500); }
-    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() });
+    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() }); LS.set('t.bot.' + nomePersonagem(), 0);
     log(`abriu grupo público: ${alvo.card} / ${alvo.dif}${alvo.missao ? ' [missão da guilda]' : ''} (rec ${alvo.rec}, você ${nivel})`);
     return true;
   };
@@ -1206,6 +1245,8 @@
         if (st === 'reparou') return;
       }
       if (LS.get('semEquip.' + nome, 0) > Date.now() - 12 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } // sem arma/armadura: não caça
+      // Hunting bot: configura no começo de cada caçada e a cada 1 h
+      if (cfg.configurarBot !== false && cacando() && Date.now() - LS.get('t.bot.' + nome, 0) > 60 * 60e3) { LS.set('t.bot.' + nome, Date.now()); try { await configurarBot(); } catch (e) { log('hunting bot: ' + e.message); } }
       // Alarme de XP zero: sai da caçada (e do grupo) e deixa o script escolher de novo
       { const z = LS.get('zeroXP', {}); if (cacando() && (z[nome] || 0) >= 2) {
           z[nome] = 0; LS.set('zeroXP', z); LS.set('manual', {}); const ug = LS.get('ultimoGrupo', {});
@@ -1316,7 +1357,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.42,
+    version: 5.5,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
