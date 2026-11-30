@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.3
+// @version      5.5.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -317,6 +317,7 @@
     return true;
   };
 
+  let tpHist = [];
   const repararTudo = async () => {
     /* v5.5.3: cada ofício conserta só as próprias peças (Ferreiro: armas/armaduras de metal; Tailor: couro/tecido; Carpenter: arcos/madeira). Antes só o Ferreiro era visitado e o resultado nunca era registrado. */
     for (const npc of ['farmbuy', 'tailor', 'carpenter']) {
@@ -771,7 +772,13 @@
     // a janela do grupo recolhida ("5/6 in party") esconde os nomes e a ★ do líder: deixa no modo que mostra os membros
     const dobrar = q('.party-sair')?.closest('.gump-frame')?.querySelector('.party-dobrar[data-party-modo="strip"]');
     if (dobrar) { dobrar.click(); await sleep(400); }
-    const tp = btnTxt(/^(Teleport|Teleportar)$/); if (tp) { tp.click(); log('teleportou para o líder'); await sleep(1500); }
+    const tp = btnTxt(/^(Teleport|Teleportar)$/);
+    if (tp) {
+      /* v5.5.3: disjuntor contra ciclo de morte (morre -> volta ao líder -> morre). 4 teleportes em 4 min = sai do grupo e da caçada */
+      const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3); tpHist.push(agora);
+      if (tpHist.length >= 4) { tpHist = []; log(`ALERTA: ${nomePersonagem()} ficou voltando ao líder várias vezes (ciclo de morte?): saindo do grupo e da caçada`); q('.party-sair')?.click(); await sleep(1500); await sairDaCacaEsperar(); LS.set('semEquip.' + nomePersonagem(), 0); LS.set('t.cicloMorte', agora); return; }
+      tp.click(); log('teleportou para o líder'); await sleep(1500);
+    }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
     const seguir = q('.invite-body .invite-yes') || q('button.invite-yes');
     if (seguir && /follow|seguir|ally|aliado|tank/i.test(seguir.closest('.gump-frame')?.innerText || '')) { seguir.click(); log('confirmou quem seguir no grupo'); await sleep(1000); }
@@ -1309,10 +1316,12 @@
           LS.set('t.saiuFacil', Date.now()); log(`grupo de ${ug.lider} fácil demais (rec ${ug.rec}, você ${nv}): saindo para uma caçada do meu nível`);
           await sairDaCacaEsperar(); q('.party-sair')?.click(); await sleep(1500); falhas = cfg.tentativasAntesDeAbrir; return; } }
       // no grupo de outro jogador: sai se a caçada ficou acima do nível
-      if (cacando() && emGrupo() && !temAmigoNoGrupo()) {
+      if (cacando() && emGrupo()) {
         const rec = conferirCacaAtual(), nv = nivelPersonagem();
+        const muitoAcima = rec != null && nv && rec > nv + 10; /* v5.5.3: amigos/meus personagens não protegem uma caçada muito acima do nível (Elentari lv12 ficou em caçada rec 35) */
+        if (temAmigoNoGrupo() && !muitoAcima) { /* amigo no grupo e nível ok: mantém */ } else
         if (rec != null && nv && rec > nv + cfg.margemGrupo) { log(`caçada do grupo acima do nível (rec ${rec}, você ${nv}): saindo do grupo`); q('.party-sair')?.click(); await sleep(1500); return; }
-        if (rec != null && nv && rec < nv - (cfg.abaixoMax ?? 12) && !temMeuNoGrupo() && Date.now() - LS.get('t.saiuFacil', 0) > 10 * 60e3) { LS.set('t.saiuFacil', Date.now()); log(`caçada do grupo fácil demais (rec ${rec}, você ${nv}): saindo para uma do meu nível`); await sairDaCacaEsperar(); q('.party-sair')?.click(); await sleep(1500); return; }
+        if (rec != null && nv && rec < nv - (cfg.abaixoMax ?? 12) && !temAmigoNoGrupo() && !temMeuNoGrupo() && Date.now() - LS.get('t.saiuFacil', 0) > 10 * 60e3) { LS.set('t.saiuFacil', Date.now()); log(`caçada do grupo fácil demais (rec ${rec}, você ${nv}): saindo para uma do meu nível`); await sairDaCacaEsperar(); q('.party-sair')?.click(); await sleep(1500); return; }
       }
       const pertoDoBoss = (() => { const { h, m } = brt(); return HORAS_BOSS.includes((h + 1) % 24) && m >= 45; })();
       if (!janelaBoss() && !pertoDoBoss && !comprando) { comprando = true; try { if (await limparMochila()) return; } finally { comprando = false; } }
@@ -1377,7 +1386,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.63,
+    version: 5.64,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
