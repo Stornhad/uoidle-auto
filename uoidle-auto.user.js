@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.5.5
+// @version      5.5.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -853,6 +853,30 @@
   const abrirBuilds = async () => { if (!(await abrirBoneco())) return false; const b = q('[data-builds-abrir]'); if (!b) return false; if (b.getAttribute('aria-expanded') !== 'true') { b.click(); await sleep(500); } return !!q('[data-build="A"]'); };
   const salvarBuild = async (slot = 'A') => { if (!(await abrirBuilds())) return false; const sv = q('[data-build-salvar]'); if (sv.getAttribute('aria-pressed') !== 'true') { sv.click(); await sleep(300); } q(`[data-build="${slot}"]`)?.click(); await sleep(800); LS.set('build.' + nomePersonagem(), Date.now()); log(`equipamento completo salvo no build ${slot}`); return true; };
   const vestirBuild = async (slot = 'A') => { if (!(await abrirBuilds())) return false; const b = q(`[data-build="${slot}"]`); if (!b || !b.classList.contains('tem')) return false; const sv = q('[data-build-salvar]'); if (sv?.getAttribute('aria-pressed') === 'true') { sv.click(); await sleep(300); } b.click(); await sleep(1500); return true; };
+
+  // Virtudes (Character > Virtues): Compassion (1) perde 15% em vez de 40% do XP na morte, mas acaba ao morrer; Honesty (2) e Justice (4) duram 24 h. Mantém as três ligadas.
+  const manterVirtudes = async () => {
+    try {
+      const alvo = cfg.virtudes || [1, 2, 4], tetoOuro = cfg.virtudesOuroMax || 60000;
+      if (!q('[data-virtude]')) { qa('button.chrome-familia').find(b => /^Character/i.test(b.innerText.trim()))?.click(); await sleep(500); qa('button.chrome-icon').find(b => /Virtues|Virtudes/i.test(b.innerText))?.click(); await sleep(1000); }
+      const w = qa('.gump-frame').find(f => /VIRTUES|VIRTUDES/i.test(f.innerText)); if (!w) return;
+      for (const id of alvo) {
+        const slot = w.querySelector(`[data-virtude="${id}"]`); if (!slot) continue;
+        slot.click(); await sleep(350);
+        const txt = w.querySelector('.virtude-painel')?.innerText.replace(/\s+/g, ' ') || '';
+        const nome = (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || String(id);
+        const ativa = slot.dataset.ativa === '1';
+        const m = txt.match(/Active\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*min)?/i); const restMin = ativa && m && (m[1] || m[2]) ? (+m[1] || 0) * 60 + (+m[2] || 0) : (ativa && /until death|até morrer/i.test(txt) ? 9999 : 0);
+        if (ativa && restMin > 20) continue;
+        const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
+        if (custo > tetoOuro) { log(`virtude ${nome}: custo ${custo} acima do teto (${tetoOuro}), não ativei`); continue; }
+        const b = [...w.querySelectorAll('.virtude-painel button')].find(x => /^(Activate|Renew|Ativar|Renovar)/i.test(x.innerText.trim()));
+        if (!b || b.disabled) { log(`virtude ${nome}: botão indisponível (sem ouro?)`); continue; }
+        b.click(); await sleep(900); log(`virtude ${nome} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`);
+      }
+      w.querySelector('.gump-frame-close')?.click();
+    } catch (e) { log('virtudes falhou: ' + e.message); }
+  };
   const verificarEquipamento = async () => {
     const itens = await lerEquipamento(); if (!itens) return false;
     const nome = nomePersonagem(), classe = ((LS.get('chars', []).find(c => c.nome === nome) || {}).classe || classeAtual() || '').toLowerCase();
@@ -1213,6 +1237,7 @@
           if (u && Date.now() - u.t < 6 * 36e5 && pr < u.v - 0.03) {
             const pp = LS.get('perdas.' + nome, []).filter(x => Date.now() - x.t < 36e5); pp.push({ t: Date.now(), v: u.v - pr }); LS.set('perdas.' + nome, pp);
             const total = pp.reduce((a, x) => a + x.v, 0);
+            LS.set('mortes.recente', Date.now());
             log(`PERDA DE XP: ${nome} caiu ${((u.v - pr) * 100).toFixed(0)}% de nível (última hora: ${(total * 100).toFixed(0)}%)`);
             if (total >= 0.6 || u.v - pr >= 1) {
               LS.set('parado.' + nome, Date.now()); log(`ALERTA: ${nome} perdeu XP demais: parando por 3 h e passando a vez`);
@@ -1225,6 +1250,7 @@
           LS.set('prog.' + nome, { v: pr, t: Date.now() });
         }
         if (nome && LS.get('parado.' + nome, 0) > Date.now() - 3 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } }
+      if (cfg.manterVirtudes !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
       // Equipamento: a cada 20 min (e logo depois de uma morte)
       if (cfg.checarEquipamento !== false && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 10 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
         LS.set('t.equip.' + nome, Date.now());
@@ -1404,7 +1430,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: 5.65,
+    version: 5.66,
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
