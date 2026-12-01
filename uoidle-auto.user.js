@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.14
+// @version      5.8.15
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -68,6 +68,7 @@
   if (!cfg.mig514) { cfg.mig514 = true; cfg.tentativasAntesDeAbrir = 1; if ((cfg.abaixoMax ?? 12) === 12) cfg.abaixoMax = 8; if (Array.isArray(cfg.meus) && !cfg.meus.includes('MagoMerDin')) cfg.meus.splice(3, 0, 'MagoMerDin'); } // migração v5.1.4
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
+  if (!cfg.mig5815) { cfg.mig5815 = true; localStorage.setItem(KEY, JSON.stringify(cfg)); try { const k = 'uoAuto.ajusteMorte', am = JSON.parse(localStorage.getItem(k) || '{}'); for (const n of Object.keys(am)) if ((am[n]?.v ?? 0) >= 30) delete am[n]; localStorage.setItem(k, JSON.stringify(am)); } catch {} } // v5.8.15: folga +30 = mortes antigas relidas de uma vez (bug corrigido na v5.8.11)
   if (!cfg.mig5810) { cfg.mig5810 = true; cfg.margemSolo = Math.min(cfg.margemSolo ?? 0, -3); localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.10: config antiga salva sobrescreve o padrão novo, então migra
 
   // =====================================================================
@@ -949,7 +950,7 @@
   };
   window.addEventListener('beforeunload', () => { const d = LS.get('dono', null); if (d && d.id === minhaId) localStorage.removeItem('uoAuto.dono'); });
 
-  let ocupado = false, timer = null;
+  let ocupado = false, timer = null, ocupadoDesde = 0, logAntes = '';
   let ultimaLeitura = 0, ultimoSup = 0, ultimoProgresso = Date.now(), ultimoTick = Date.now(), ultimaConexao = 0, tentativasConexao = 0;
   // =====================================================================
   // XP/h: mede quanto de nível cada caçada rende (em % de nível por hora)
@@ -1030,8 +1031,9 @@
   };
   const tick = async () => {
     ultimoTick = Date.now();
-    if (ocupado) return;
-    ocupado = true;
+    /* v5.8.15: um passo que espera algo da tela que nunca aparece prendia o ciclo para sempre (o jogo seguia caçando, o script parava: virtudes, troca, reparo). Preso há mais de 5 min: registra o último passo e recarrega a página (o mesmo recurso do vigia de 15 min). Não libera o ciclo sem recarregar, para não rodar dois ao mesmo tempo. */
+    if (ocupado) { if (Date.now() - ocupadoDesde > 5 * 60e3 && Date.now() - LS.get('ultimoReload', 0) > 5 * 60e3) { log(`ciclo travado há ${Math.round((Date.now() - ocupadoDesde) / 60e3)} min (último registro antes: ${String(logAntes).slice(0, 120)}): recarregando`); LS.set('ultimoReload', Date.now()); location.reload(); } return; }
+    ocupado = true; ocupadoDesde = Date.now(); logAntes = logs[logs.length - 1] || '';
     try {
       // só a aba dona da conta reconecta e entra com personagem (duas abas entrando derrubam uma à outra — código 1005)
       if (!souDono()) { badge('outra aba já controla esta conta — esta está em espera (feche-a se não for usar)'); return; }
@@ -1285,7 +1287,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.14', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.15', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
