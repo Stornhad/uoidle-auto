@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.6
+// @version      5.8.7
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -281,7 +281,7 @@
   const listaDeCompras0 = (sup) => {
     const tx = taxas(), pz = peso(); if (!pz) return [];
     let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
-    const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k));
+    const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5));
     const total = usados.reduce((a, [, t]) => a + t, 0); if (!total) return [];
     return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
       /* v5.8.6: compra só o que falta para chegar a N horas de consumo (antes dividia TODO o peso livre a cada ida e nunca descontava o estoque: com reagentes mais leves depois do patch de 30/11 o peso nunca enchia e o mago acumulava milhares) */
@@ -292,7 +292,7 @@
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const precisaRepor = (sup, soEssencial) => {
     const tx = taxas();
-    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; return v.pouco || v.qtd < t * 0.5; });
+    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; return v.pouco || v.qtd < t * 0.5; });
   };
 
   const comprar = async (npc, id, qtd) => {
@@ -304,11 +304,18 @@
       q(`[data-npc-ir="${npc}"]`)?.click();
       for (let i = 0; i < 60 && !q(`.city-shop-gump [data-loja-item="${id}"]`); i++) {
         await sleep(1000);
+        if (i >= 6 && q('.city-shop-gump [data-loja-item]')) break; // v5.8.7: loja aberta mas sem o item: não espera 60 s
         if (i === 5 && /Leave the hunt|Saia da caça/i.test(q('.npcs-acoes')?.innerText || '')) { await sairDaCacaEsperar(); q(`[data-npc-ir="${npc}"]`)?.click(); }
       }
     }
-    const cel = q(`.city-shop-gump [data-loja-item="${id}"]`);
-    if (!cel) { log(`loja de ${npc} não abriu`); return false; }
+    let cel = q(`.city-shop-gump [data-loja-item="${id}"]`);
+    if (!cel && q('.city-shop-gump [data-loja-item]')) { /* v5.8.7: id diferente (ex.: spiderssilk x spidersilk): acha pelo nome sem letras repetidas/pontuação */
+      const norm = x => String(x).toLowerCase().replace(/[^a-z]/g, '').replace(/s/g, ''), todos = qa('.city-shop-gump [data-loja-item]');
+      cel = todos.find(c => norm(c.getAttribute('data-loja-item')) === norm(id));
+      if (cel) { log(`loja de ${npc}: ${id} está como ${cel.getAttribute('data-loja-item')}`); id = cel.getAttribute('data-loja-item'); }
+      else { log(`loja de ${npc}: sem o item ${id}; ids: ${todos.map(c => c.getAttribute('data-loja-item')).slice(0, 40).join(',')}`); LS.set('falhaItem.' + id, Date.now()); return false; }
+    }
+    if (!cel) { log(`loja de ${npc} não abriu`); LS.set('falhaItem.' + id, Date.now()); return false; }
     const ouro = parseInt((q('.city-shop-saldo')?.innerText || '').split('\n')[0].replace(/\D/g, ''), 10);
     if (Number.isFinite(ouro) && ouro < cfg.ouroMinimo) { log(`ouro abaixo do mínimo (${ouro} gp): sem compras`); return 'sem-ouro'; }
     if (cel.classList.contains('is-locked')) { log(`${id}: bloqueado nessa loja`); return false; }
@@ -1256,7 +1263,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.6', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.7', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
