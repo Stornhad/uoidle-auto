@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.18
+// @version      5.8.19
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -48,6 +48,8 @@
     juntarMeus: true,
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
+    reagenteMinimo: 500,    // v5.8.19: estoque mínimo de cada reagente usado
+    reagenteGatilho: 50,    // v5.8.19: só vai à cidade por reagente abaixo disto (ou de 15 min de uso)
     horasEstoque: 4,        // v5.8.6: reabastecimento compra só até N horas de consumo medido de cada item
     juntarAmigos: true,     // v5.8: caçando sozinho (ou com estranhos), vai para o grupo público de amigo/guilda que caiba no nível
     abaixoMax: 8,           // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
@@ -248,6 +250,7 @@
     manaPotion: ['alchemist', 'mana', 1, false],
   };
   const REAG = ['blackPearl', 'bloodMoss', 'garlic', 'ginseng', 'mandrakeRoot', 'nightshade', 'spidersSilk', 'sulfurousAsh', 'batWing', 'graveDust', 'daemonBlood', 'noxCrystal', 'pigIron'];
+  const ehReag = k => REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|sulfurous/i.test(k);
   const lojaDe = k => LOJA[k] || (REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|ash|wing|dust|blood|crystal|iron/i.test(k)
     ? ['reagents', k.toLowerCase().replace(/root$/, ''), 0.1, true] : null);
 
@@ -292,18 +295,20 @@
   const listaDeCompras0 = (sup) => {
     const tx = taxas(), pz = peso(); if (!pz) return [];
     let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
-    const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k) && !jogoCuida(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5));
-    const total = usados.reduce((a, [, t]) => a + t, 0); if (!total) return [];
-    return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
-      /* v5.8.6: compra só o que falta para chegar a N horas de consumo (antes dividia TODO o peso livre a cada ida e nunca descontava o estoque: com reagentes mais leves depois do patch de 30/11 o peso nunca enchia e o mago acumulava milhares) */
-      const alvo = Math.max(30, Math.ceil(t * (cfg.horasEstoque ?? 4))), falta = alvo - atual;
-      const porPeso = Math.floor((livre * t / total) / pesoUn), qtd = Math.min(porPeso, falta); if (porPeso < falta && porPeso >= 0 && Date.now() - LS.get('t.logPeso', 0) > 30 * 60e3) { LS.set('t.logPeso', Date.now()); log(`reabastecer: compra limitada pelo peso (livre ${Math.round(livre)} de ${pz.max}); ${k} ${qtd} de ${falta}`); } return { k, npc, id, qtd, essencial, atual }; })
-      .filter(x => x.qtd >= 10);
+    /* v5.8.19: reagentes usados têm estoque mínimo (reagenteMinimo, 500), além das N horas de consumo. A mochila não é mais repartida pelo consumo (o item pouco usado recebia uma fatia mínima: 70 black pearl); só se o total não couber no peso livre é que tudo é reduzido na mesma proporção. */
+    const usados = Object.entries(tx).filter(([k, t]) => (t > 1 || (ehReag(k) && t > 0)) && lojaDe(k) && !jogoCuida(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5));
+    const l = usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
+      let alvo = Math.max(30, Math.ceil(t * (cfg.horasEstoque ?? 4))); if (ehReag(k)) alvo = Math.max(alvo, cfg.reagenteMinimo ?? 500);
+      return { k, npc, id, pesoUn, qtd: alvo - atual, essencial, atual }; }).filter(x => x.qtd > 0);
+    const pesoTotal = l.reduce((a, x) => a + x.qtd * x.pesoUn, 0);
+    if (pesoTotal > livre) { const f = livre / pesoTotal; l.forEach(x => { x.qtd = Math.floor(x.qtd * f); }); if (Date.now() - LS.get('t.logPeso', 0) > 30 * 60e3) { LS.set('t.logPeso', Date.now()); log(`reabastecer: compra reduzida a ${Math.round(f * 100)}% pelo peso (livre ${Math.round(livre)} de ${pz.max})`); } }
+    return l.filter(x => x.qtd >= 10);
   };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const precisaRepor = (sup, soEssencial) => {
     const tx = taxas();
     return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
+      if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
       if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
       return v.pouco || v.qtd < t * 0.5; });
   };
@@ -1302,7 +1307,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.18', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.19', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
