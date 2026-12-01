@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.11
+// @version      5.8.12
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -46,6 +46,7 @@
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
+    nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
     horasEstoque: 4,        // v5.8.6: reabastecimento compra só até N horas de consumo medido de cada item
     juntarAmigos: true,     // v5.8: caçando sozinho (ou com estranhos), vai para o grupo público de amigo/guilda que caiba no nível
@@ -124,6 +125,10 @@
         if (rec <= tetoSolo(nivel) && (!best || rec > best.rec || (rec === best.rec && DIFS.indexOf(dif) > DIFS.indexOf(best.dif))))
           best = { fam, card: f.card, dif, rec };
       }
+    }
+    if (!best) { /* v5.8.12: teto abaixo de toda a tabela (nível baixo + margem -3 + folga de morte) travava o personagem em loop 'sem caçada adequada'. Cai para a caçada mais fácil que existir. */
+      for (const [fam, f] of Object.entries(BESTIARIO)) { if (!f.card) continue; const rec = recEfetivo(fam, DIFS[0]); if (rec != null && (!best || rec < best.rec)) best = { fam, card: f.card, dif: DIFS[0], rec, piso: true }; }
+      if (best && Date.now() - LS.get('t.logPiso', 0) > 10 * 60e3) { LS.set('t.logPiso', Date.now()); log(`nenhuma caçada no teto do nível ${nivel}: usando a mais fácil (${best.fam}/${best.dif}, rec ${best.rec})`); }
     }
     return best;
   };
@@ -796,6 +801,7 @@
     const dentro = !!q('[data-boss-meu-dano]') || !!q('[data-boss-sair]') || !!q('[data-boss-saindo]');
     if (dentro) { if (!noBoss) log('na arena do boss'); noBoss = true; return true; }
     const entrar = q('[data-boss-entrar]');
+    if (entrar && (nivelPersonagem() || 0) < (cfg.nivelMinBoss ?? 25)) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} (nível ${nivelPersonagem()}) abaixo do nível mínimo ${cfg.nivelMinBoss ?? 25}, não entro`); tentBoss = 99; return false; } // v5.8.12
     if (!entrar || tentBoss >= 6) return false; // fora da arena: se estava no boss, ele acabou (antes ficava parado até hh:58)
     tentBoss++;
     entrar.click(); await sleep(1200);
@@ -1007,7 +1013,7 @@
     const chars = LS.get('chars', []), nome = nomePersonagem(), zs = LS.get('zerados', {});
     const semEnergia = c => c.nome === nome ? (energiaMin() ?? 0) <= 5 : !!(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3);
     const parado = c => LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5, semEq = c => LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5 || LS.get('faltaEquip.' + c.nome, 0) > Date.now() - 12 * 36e5;
-    const livres = chars.filter(c => !semEnergia(c) && !parado(c) && !semEq(c));
+    const livres = chars.filter(c => !semEnergia(c) && !parado(c) && !semEq(c) && (c.nivel || 0) >= (cfg.nivelMinBoss ?? 25)); // v5.8.12: nível mínimo para o boss (Elentari nv 14 morreu na arena em 33 s)
     const ord = chars.slice().sort((a, b) => b.nivel - a.nivel), topo = ord[0];
     const esc = livres.find(c => c.nome === cfg.personagemGauntlet) || livres.slice().sort((a, b) => b.nivel - a.nivel)[0] || null;
     // v5.8: avisa (no máximo a cada 10 min) quando o de maior nível fica fora do boss e por quê
@@ -1037,7 +1043,7 @@
       await tratarPrompts();
       { const { h, m, s } = brt();
         if (cfg.boss && HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 40 && cacando() && Date.now() - LS.get('t.saiuPreBoss', 0) > 10 * 60e3) {
-          const eu = personagemDoBoss(); if (!eu || eu.nome === nomePersonagem()) { LS.set('t.saiuPreBoss', Date.now()); log('boss em 20 s: saindo da caça para entrar primeiro'); await sairDaCacaEsperar(); return; } } }
+          const eu = personagemDoBoss(); if (eu && eu.nome === nomePersonagem()) { /* v5.8.12: sem candidato = não sai da caça */ LS.set('t.saiuPreBoss', Date.now()); log('boss em 20 s: saindo da caça para entrar primeiro'); await sairDaCacaEsperar(); return; } } }
       if (await cuidarBoss()) { ultimoProgresso = Date.now(); return; }
       if (noBoss) { noBoss = false; log('boss terminou'); ociosoDesde = Date.now() - 20e3; await reabastecer('depois do boss'); if (Date.now() - LS.get('t.coleta', 0) > 4 * 36e5) await coletarWorkers(); }
       if (!bestiarioPronto() && Date.now() - ultimaLeitura > 30 * 60e3) { ultimaLeitura = Date.now(); await lerBestiario(); return; }
@@ -1271,7 +1277,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.11', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.12', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
