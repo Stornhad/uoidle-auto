@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.16
+// @version      5.8.17
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -57,7 +57,7 @@
     difMaxProtegido: 'medio',      // minutos mínimos entre duas trocas de personagem
     amigosSemLimite: false, // v5.7: amigos também respeitam o limite de nível (+10)
     margemSoloFragil: -6,   // v5.7: mago/arqueiro: caçada própria com rec <= nível - 6
-    pausaMorteMin: 10,      // v5.7: depois de morrer, fora da caça por N minutos
+    pausaMorteMin: 2,      // v5.7: depois de morrer, fora da caça por N minutos
     reservaOuro: 30000,     // v5.7: virtudes só gastam o que passa dessa reserva
     manterVirtudes: true, checarEquipamento: true, virtudesNomes: ['Compassion', 'Spirituality', 'Honesty', 'Justice'], virtudesOuroMax: 60000, durMinima: 0.6,
   };
@@ -68,6 +68,7 @@
   if (!cfg.mig514) { cfg.mig514 = true; cfg.tentativasAntesDeAbrir = 1; if ((cfg.abaixoMax ?? 12) === 12) cfg.abaixoMax = 8; if (Array.isArray(cfg.meus) && !cfg.meus.includes('MagoMerDin')) cfg.meus.splice(3, 0, 'MagoMerDin'); } // migração v5.1.4
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
+  if (!cfg.mig5817) { cfg.mig5817 = true; cfg.pausaMorteMin = 2; localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.17
   if (!cfg.mig5815) { cfg.mig5815 = true; localStorage.setItem(KEY, JSON.stringify(cfg)); try { const k = 'uoAuto.ajusteMorte', am = JSON.parse(localStorage.getItem(k) || '{}'); for (const n of Object.keys(am)) if ((am[n]?.v ?? 0) >= 30) delete am[n]; localStorage.setItem(k, JSON.stringify(am)); } catch {} } // v5.8.15: folga +30 = mortes antigas relidas de uma vez (bug corrigido na v5.8.11)
   if (!cfg.mig5810) { cfg.mig5810 = true; cfg.margemSolo = Math.min(cfg.margemSolo ?? 0, -3); localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.10: config antiga salva sobrescreve o padrão novo, então migra
 
@@ -630,16 +631,25 @@
   // =====================================================================
   // Morte: o jogo avisa a perda de XP de classe. Cada morte deixa o script mais conservador.
   const mortesVistas = new WeakSet();
+  /* v5.8.17: trava por repetição em vez de punir a primeira morte. Pausa curta (pausaMorteMin, 2 min) só para reativar Compassion/Spirituality e conferir equipamento; em grupo da guilda/amigo/meu, fica no grupo. 3 mortes no grupo do mesmo líder em 1 h: sai e ignora o líder por 6 h. 3 mortes em 30 min: pausa de 15 min. Família de monstro só é evitada depois de 3 mortes nela em 12 h. */
+  const liderAtual = () => { const c = qa('.party-slot-card strong.friends-nome').map(e => e.innerText.trim()).find(x => x.includes('★')); return c ? c.replace(/★/g, '').trim() : (LS.get('ultimoGrupo', {}).lider || null); };
+  const grupoConfiavel = () => { const l = liderAtual(); return !!l && (ehMeu(l) || ehAmigo(l) || ehGuilda(l)) && !(LS.get('liderRuim', {})[l] > Date.now() - 60 * 60e3); };
   const processarMorte = (nome, monstro, xp, nvAntes, nvDepois, simulada) => {
     const agora = Date.now();
     const fam = familiaDoMonstro(monstro) || monstro || '?';
-    const hist = LS.get('mortes.hist.' + nome, []).filter(x => agora - x.t < 12 * 36e5); hist.push({ t: agora, fam, monstro, xp }); LS.set('mortes.hist.' + nome, hist);
+    const lider = liderAtual();
+    const hist = LS.get('mortes.hist.' + nome, []).filter(x => agora - x.t < 12 * 36e5); hist.push({ t: agora, fam, monstro, xp, lider }); LS.set('mortes.hist.' + nome, hist);
     const a = LS.get('ajusteMorte', {}); const atual = ajusteChar(); a[nome] = { v: Math.min(30, atual + 5), t: agora }; LS.set('ajusteMorte', a);
     const nFam = hist.filter(x => x.fam === fam).length;
-    if (nFam >= 1) { const mm = LS.get('mortes', {}); mm[nome] = mm[nome] || {}; mm[nome][fam] = agora; LS.set('mortes', mm); } // rede de segurança: 2 mortes na mesma família = evita por 12 h
-    { const ug = LS.get('ultimoGrupo', {}); if (ug.lider && !ehMeu(ug.lider)) { const lr = LS.get('liderRuim', {}); lr[ug.lider] = agora; LS.set('liderRuim', lr); } }
-    LS.set('mortes.recente', agora); LS.set('pausa.' + nome, agora + (cfg.pausaMorteMin || 10) * 60e3); LS.set('portao.' + nome, agora); LS.set('ultimoGrupo', {});
-    log(`${simulada ? '[SIMULADA] ' : ''}MORTE (log do jogo): ${nome} morreu para ${monstro || '?'}${xp ? `, -${xp} XP` : ''}${nvAntes ? `, nível ${nvAntes}→${nvDepois}` : ''}. Folga de nível +${a[nome].v}; ${nFam} morte(s) em ${fam}/12 h${nFam >= 2 ? ' → família evitada por 12 h' : ''}; pausa de ${cfg.pausaMorteMin || 10} min fora da caça; equipamento será conferido`);
+    if (nFam >= 3) { const mm = LS.get('mortes', {}); mm[nome] = mm[nome] || {}; mm[nome][fam] = agora; LS.set('mortes', mm); }
+    const nLider = lider ? hist.filter(x => x.lider === lider && agora - x.t < 36e5).length : 0;
+    let travaLider = false;
+    if (lider && !ehMeu(lider) && nLider >= 3) { const lr = LS.get('liderRuim', {}); lr[lider] = agora + 5 * 36e5; LS.set('liderRuim', lr); travaLider = true; } // a checagem usa 'há menos de 1 h': agora + 5 h = 6 h
+    const n30 = hist.filter(x => agora - x.t < 30 * 60e3).length;
+    const pausaMin = n30 >= 3 ? 15 : (cfg.pausaMorteMin ?? 2);
+    LS.set('mortes.recente', agora); LS.set('pausa.' + nome, agora + pausaMin * 60e3); LS.set('portao.' + nome, agora); LS.set('pausaSair.' + nome, travaLider || n30 >= 3);
+    if (travaLider || n30 >= 3) LS.set('ultimoGrupo', {});
+    log(`${simulada ? '[SIMULADA] ' : ''}MORTE (log do jogo): ${nome} morreu para ${monstro || '?'}${xp ? `, -${xp} XP` : ''}${nvAntes ? `, nível ${nvAntes}→${nvDepois}` : ''}. ${lider ? `${nLider} morte(s) no grupo de ${lider} em 1 h` : 'sem grupo'}${travaLider ? ` → saindo e ignorando ${lider} por 6 h` : ''}; ${n30} em 30 min; ${nFam} em ${fam}/12 h${nFam >= 3 ? ' → família evitada por 12 h' : ''}; pausa de ${pausaMin} min`);
   };
   const lerMortesLog = async () => {
     const nome = nomePersonagem(); if (!nome) return;
@@ -1117,7 +1127,7 @@
       if (cfg.reparar && nome && !janelaBoss() && Date.now() - LS.get('t.reparoAgendado.' + nome, 0) > 60 * 60e3) { LS.set('t.reparoAgendado.' + nome, Date.now()); const it = await lerEquipamento(); if (it && it.some(i => i.dur != null && i.durMax && i.dur / i.durMax < 0.7)) { log('reparo agendado: peças abaixo de 70%'); await sairDaCacaEsperar(); await repararTudo(); return; } }
       if (cfg.manterVirtudes !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 60 * 60e3 || (LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0) && Date.now() - LS.get('mortes.recente', 0) > 30e3))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
       /* v5.7 PAUSA após morte: fora da caça e do grupo por pausaMorteMin */
-      if (nome && LS.get('pausa.' + nome, 0) > Date.now()) { if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) await sairDoGrupo(); badge(`pausa após morte: volta em ${Math.ceil((LS.get('pausa.' + nome, 0) - Date.now()) / 60e3)} min`); return; }
+      if (nome && LS.get('pausa.' + nome, 0) > Date.now()) { if (cacando()) await sairDaCacaEsperar(); if (emGrupo() && (LS.get('pausaSair.' + nome, true) || !grupoConfiavel())) await sairDoGrupo(); badge(`pausa após morte: volta em ${Math.ceil((LS.get('pausa.' + nome, 0) - Date.now()) / 60e3)} min`); return; }
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
       // estoque dos workers enche em 12 h: se passaram 8 h sem coletar e não estou em grupo, vou coletar
@@ -1289,7 +1299,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.16', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.17', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
