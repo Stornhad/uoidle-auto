@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.9
+// @version      5.8.10
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -19,7 +19,7 @@
   const DEFAULTS = {
     boss: true,            // entrar em todo boss do Gauntlet
     grupoPublico: true,    // caçar sempre em grupo público
-    margemSolo: 0,         // grupo próprio: nível recomendado máx = seu nível + margem
+    margemSolo: -3,        // v5.8.10: grupo próprio (guerreiro): nível recomendado máx = seu nível - 3 (era +0: um guerreiro nv 24 morreu sozinho em rec 23)
     margemGrupo: 10,       // grupo de outros: aceita até seu nível + margem (grupo protege)
     esperaPedido: 60,      // segundos esperando o líder aceitar
     tentativasAntesDeAbrir: 1, // sem grupo público bom na 1ª tentativa: abre o próprio
@@ -67,6 +67,7 @@
   if (!cfg.mig514) { cfg.mig514 = true; cfg.tentativasAntesDeAbrir = 1; if ((cfg.abaixoMax ?? 12) === 12) cfg.abaixoMax = 8; if (Array.isArray(cfg.meus) && !cfg.meus.includes('MagoMerDin')) cfg.meus.splice(3, 0, 'MagoMerDin'); } // migração v5.1.4
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
   const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
+  if (!cfg.mig5810) { cfg.mig5810 = true; cfg.margemSolo = Math.min(cfg.margemSolo ?? 0, -3); localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.10: config antiga salva sobrescreve o padrão novo, então migra
 
   // =====================================================================
   // TABELA DO BESTIÁRIO (wiki do jogo) — família -> criaturas
@@ -835,13 +836,13 @@
       .filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
-      && (x.meu || x.rec == null || x.rec >= nivel - (cfg.abaixoMax ?? 12)) // grupo fácil demais rende pouco (só seus personagens são exceção)
+      && (x.meu || x.rec == null || x.rec >= nivel - (x.n >= 3 ? Math.max(cfg.abaixoMax ?? 12, 15) : (cfg.abaixoMax ?? 12))) // grupo fácil demais rende pouco (só seus personagens são exceção)
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
       && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3)
       && (x.meu || !(LS.get('liderRuim', {})[x.lider] > Date.now() - 60 * 60e3)) // não aceitou / não começou a caçada: ignora por 1 h
       && (x.meu || !rendeBaixo(familiaDoMonstro(x.monstro), false)));
     // prioriza: amigos/guilda; depois caçada de missão da guilda; depois mais perto do seu nível; depois mais gente
-    cards.sort((a, b) => (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n);
+    cards.sort((a, b) => (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n); // v5.8.10: mais gente primeiro (até 4): grupo cheio reduz muito o risco de morte
     return cards[0];
   };
 
@@ -1266,7 +1267,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.9', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.10', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
