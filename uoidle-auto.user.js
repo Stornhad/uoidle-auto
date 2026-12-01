@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.20
+// @version      5.8.21
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -674,11 +674,11 @@
       const acab = ((linhas[i + 1] || '').match(/acabaram:\s*([^.]+)/i) || [])[1];
       mortes.push({ hm: m[1], monstro: m[2], xp: det ? det[1] : '', a: det && det[2], d: det && det[3], acab: acab ? acab.split(/\s*,\s*/).map(s => s.trim()) : null });
     }
-    /* v5.8.20: reserva da detecção de morte. A linha do jogo 'Virtues até a morte acabaram: X, Y' (até 60 min atrás) marca X e Y como pendentes se o script não as ativou depois dela. */
-    { const ts = hm => { const [h, mi] = hm.split(':').map(Number); const d = new Date(); d.setHours(h, mi, 0, 0); if (d.getTime() > Date.now() + 60e3) d.setDate(d.getDate() - 1); return d.getTime(); };
-      for (const mm of mortes) { if (!mm.acab) continue; const tm = ts(mm.hm); if (Date.now() - tm > 60 * 60e3) continue;
-        const p = pendVirt(nome); const falt = mm.acab.filter(v => VIRT_MORTE.includes(v) && LS.get('virtMorte.' + v + '.' + nome, 0) < tm && !(p && p.lista.includes(v)));
-        if (falt.length) marcarPendentes(falt, tm, 'log do jogo: virtudes acabaram'); } }
+    /* v5.8.21: linha do jogo 'Virtues até a morte acabaram: X, Y' (últimas 24 h): X e Y ficam pendentes para o personagem que estava jogando naquela hora, se o script não as ativou depois. */
+    for (const mm of mortes) { if (!mm.acab) continue; const tm = hmParaTs(mm.hm); if (Date.now() - tm > 24 * 36e5) continue;
+      const dono = donoDaMorte(tm) || nome; const p = pendVirt(dono);
+      const falt = mm.acab.filter(v => VIRT_MORTE.includes(v) && LS.get('virtMorte.' + v + '.' + dono, 0) < tm && !(p && p.lista.includes(v)));
+      if (falt.length) marcarPendentes(falt, tm, `log do jogo: virtudes acabaram às ${mm.hm}`, dono); }
     const vistas = LS.get('mortes.sig.' + nome, null); const agora = Date.now(), cont = {};
     const kLido = 'mortes.lido.' + nome, ultLido = LS.get(kLido, 0); LS.set(kLido, agora); // v5.8.11: quando o script leu o log deste personagem pela última vez
     for (const mo of mortes) { cont[mo.hm + '|' + mo.monstro] = (cont[mo.hm + '|' + mo.monstro] || 0) + 1; mo.sig = mo.hm + '|' + mo.monstro + '|' + cont[mo.hm + '|' + mo.monstro]; }
@@ -686,6 +686,7 @@
     const conhecidas = new Set(vistas.map(v => v.s)); let novas = mortes.filter(m => !conhecidas.has(m.sig)); const todasNovas = novas;
     /* v5.8.18: o jogo devolve até 500 linhas de histórico ao recarregar a página. Só vale morte com horário (hh:mm escrito pelo próprio jogo) de no máximo 10 min atrás; o resto é marcado como visto e ignorado. */
     { const d = new Date(), agoraMin = d.getHours() * 60 + d.getMinutes(); const idade = hm => { const [h, m] = hm.split(':').map(Number); return (agoraMin - (h * 60 + m) + 1440) % 1440; };
+      { const deOutro = novas.filter(m => { const d = donoDaMorte(hmParaTs(m.hm)); return d && d !== nome; }); if (deOutro.length) { log(`log do jogo: ${deOutro.length} morte(s) de outro personagem da conta (${[...new Set(deOutro.map(m => donoDaMorte(hmParaTs(m.hm))))].join(', ')}): não conto para ${nome}`); novas = novas.filter(m => !deOutro.includes(m)); } }
       const antigas = novas.filter(m => idade(m.hm) > 10); if (antigas.length) { log(`log do jogo: ${antigas.length} morte(s) antiga(s) no histórico (mais de 10 min): ignoradas`); novas = novas.filter(m => idade(m.hm) <= 10); } }
     LS.set('mortes.sig.' + nome, vistas.filter(v => agora - v.t < 24 * 36e5).concat(todasNovas.map(m => ({ s: m.sig, t: agora }))));
     /* v5.8.11: o log do jogo guarda mortes de horas atrás. Se o script ficou mais de 20 min sem ler este personagem (outro personagem ativo, offline), as mortes 'novas' são do passado: só marca, sem pausa nem bloqueio de família. */
@@ -728,14 +729,18 @@
   const ESPERAS_VIRT = [1, 2, 3, 8]; // minutos depois da morte; depois disso, a cada 10
   const pendVirt = (nome = nomePersonagem()) => LS.get('virtPend.' + nome, null);
   const semProtecao = (nome = nomePersonagem()) => { const p = pendVirt(nome); return !!(p && p.lista && p.lista.length); };
-  const marcarPendentes = (lista, tMorte, origem) => {
-    const nome = nomePersonagem(); if (!nome) return;
+  /* v5.8.21: o log do jogo é da CONTA, não do personagem. Guardo quando cada personagem entrou para saber de quem é cada morte (antes a morte da Elentari às 19:41 foi lida pelo Hasheed às 19:42 e atribuída a ele). */
+  const registrarSessao = nome => { if (!nome) return; const ss = LS.get('sessoes', []); if (ss.length && ss[ss.length - 1].n === nome) return; ss.push({ n: nome, t: Date.now() }); LS.set('sessoes', ss.filter(x => Date.now() - x.t < 48 * 36e5).slice(-40)); };
+  const donoDaMorte = tm => { const ss = LS.get('sessoes', []); let dono = null; for (const x of ss) if (x.t <= tm + 30e3) dono = x.n; return dono; };
+  const hmParaTs = hm => { const [h, mi] = hm.split(':').map(Number); const d = new Date(); d.setHours(h, mi, 0, 0); if (d.getTime() > Date.now() + 60e3) d.setDate(d.getDate() - 1); return d.getTime(); };
+  const marcarPendentes = (lista, tMorte, origem, nome = nomePersonagem()) => {
+    if (!nome) return;
     const p = pendVirt(nome) || { lista: [], desde: tMorte, tent: 0 };
     for (const v of lista) if (VIRT_MORTE.includes(v) && !p.lista.includes(v)) p.lista.push(v);
     p.lista.sort((a, b) => VIRT_MORTE.indexOf(a) - VIRT_MORTE.indexOf(b)); // Compassion primeiro
     if (tMorte > (p.desde || 0) + 60e3 || !p.tent) { p.desde = Math.max(tMorte, p.desde || 0); p.tent = 0; }
     p.prox = p.desde + ESPERAS_VIRT[0] * 60e3; LS.set('virtPend.' + nome, p);
-    log(`virtudes pendentes (${origem}): ${p.lista.join(', ')}; 1ª tentativa em 1 min; caça conservadora até confirmar`);
+    log(`virtudes pendentes de ${nome} (${origem}): ${p.lista.join(', ')}; 1ª tentativa em 1 min; caça conservadora até confirmar`);
   };
   const manterVirtudes = async (soPendentes = false) => {
     const res = { ok: [], falha: {}, semOuro: 0 };
@@ -849,7 +854,8 @@
     if (tp) {
       /* v5.7 disjuntor de ciclo de morte (morre -> volta ao líder -> morre): 4 teleportes em 4 min = sai do grupo e da caça e fica parado 3 h */
       const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3); tpHist.push(agora);
-      if (tpHist.length >= 4) { tpHist = []; log(`ALERTA: ${nomePersonagem()} ficou voltando ao líder várias vezes (ciclo de morte?): parando`); await sairDoGrupo(); await sairDaCacaEsperar(); LS.set('parado.' + nomePersonagem(), agora); return; }
+      /* v5.8.21: mortes já têm tratamento próprio; aqui o caso real é o jogo encerrar a sessão logo depois de entrar ('Session ended'). Em vez de deixar o personagem parado 3 h, sai do grupo e ignora esse líder por 1 h (se não for meu personagem) e procura outro grupo. */
+      if (tpHist.length >= 4) { tpHist = []; const ld = liderAtual(); log(`ALERTA: ${nomePersonagem()} voltou ao líder ${ld || '?'} 4 vezes em 4 min (a caçada encerra logo depois de entrar): saindo do grupo${ld && !ehMeu(ld) ? ` e ignorando ${ld} por 1 h` : ''}`); if (ld && !ehMeu(ld)) { const lr = LS.get('liderRuim', {}); lr[ld] = agora; LS.set('liderRuim', lr); } await sairDaCacaEsperar(); await sairDoGrupo(); LS.set('ultimoGrupo', {}); return; }
       tp.click(); log('teleportou para o líder'); await sleep(1500);
     }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
@@ -1123,7 +1129,7 @@
       if (await cuidarBoss()) { ultimoProgresso = Date.now(); return; }
       if (noBoss) { noBoss = false; log('boss terminou'); ociosoDesde = Date.now() - 20e3; await reabastecer('depois do boss'); if (Date.now() - LS.get('t.coleta', 0) > 4 * 36e5) await coletarWorkers(); }
       if (!bestiarioPronto() && Date.now() - ultimaLeitura > 30 * 60e3) { ultimaLeitura = Date.now(); await lerBestiario(); return; }
-      const nome = nomePersonagem(); if (nome) LS.set('ativo', nome);
+      const nome = nomePersonagem(); if (nome) { LS.set('ativo', nome); registrarSessao(nome); }
       { const nvAtual = nivelPersonagem(); if (nome && nvAtual) { const cs = LS.get('chars', []), c = cs.find(x => x.nome === nome); if (c && c.nivel !== nvAtual) { c.nivel = nvAtual; LS.set('chars', cs); } } } // v5.8: o ranking do boss usa o nível de agora, não o da última tela de personagens
       try { registrarXP(); const falta = autochecar(); if (falta) badge(`⚠ jogo mudou? faltando: ${falta.join(', ')}`); } catch (e) { /* medição nunca derruba o loop */ }
       ultimoProgresso = cacando() || noBoss || comprando ? Date.now() : ultimoProgresso;
@@ -1353,7 +1359,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.20', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.21', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
