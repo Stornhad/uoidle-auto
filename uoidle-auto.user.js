@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.7
+// @version      5.8.8
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -46,6 +46,7 @@
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
+    restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
     horasEstoque: 4,        // v5.8.6: reabastecimento compra só até N horas de consumo medido de cada item
     juntarAmigos: true,     // v5.8: caçando sozinho (ou com estranhos), vai para o grupo público de amigo/guilda que caiba no nível
     abaixoMax: 8,           // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
@@ -242,6 +243,8 @@
   const lojaDe = k => LOJA[k] || (REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|ash|wing|dust|blood|crystal|iron/i.test(k)
     ? ['reagents', k.toLowerCase().replace(/root$/, ''), 0.1, true] : null);
 
+  /* v5.8.8: na conta VIP o jogo tem reabastecimento próprio (Hunting bot > VIP auto restock: bandagem e poções). Com restockDoJogo ligado, o script deixa poções e bandagem para o jogo e continua cuidando de reagentes, flechas, reparo e virtudes. */
+  const jogoCuida = k => cfg.restockDoJogo === true && temVip() && /potion|bandage/i.test(k);
   const lerSuprimentos = async () => {
     const b = q('.chrome-suprimentos-botao'); if (!b) return null;
     const aberto = b.getAttribute('aria-expanded') === 'true';
@@ -272,7 +275,7 @@
   const listaDeCompras = (sup) => {
     const l = listaDeCompras0(sup), tx = taxas(), pz = peso();
     // bandagem no fim: compra garantida (mesmo com a mochila pesada ou sem consumo medido) — é o que mantém vivo
-    if ((sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
+    if (!jogoCuida('bandage') && (sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
       const qtd = Math.min(Math.max(100, Math.round((tx.bandage || 0) * 3)), Math.floor((pz.max - pz.atual - 2) / 0.1));
       if (qtd >= 10) l.push({ k: 'bandage', npc: 'reagents', id: 'bandage', qtd, essencial: true, atual: sup.bandage.qtd });
     }
@@ -281,7 +284,7 @@
   const listaDeCompras0 = (sup) => {
     const tx = taxas(), pz = peso(); if (!pz) return [];
     let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
-    const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5));
+    const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k) && !jogoCuida(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5));
     const total = usados.reduce((a, [, t]) => a + t, 0); if (!total) return [];
     return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
       /* v5.8.6: compra só o que falta para chegar a N horas de consumo (antes dividia TODO o peso livre a cada ida e nunca descontava o estoque: com reagentes mais leves depois do patch de 30/11 o peso nunca enchia e o mago acumulava milhares) */
@@ -292,7 +295,7 @@
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const precisaRepor = (sup, soEssencial) => {
     const tx = taxas();
-    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; return v.pouco || v.qtd < t * 0.5; });
+    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; return v.pouco || v.qtd < t * 0.5; });
   };
 
   const comprar = async (npc, id, qtd) => {
@@ -1263,7 +1266,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.7', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.8', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
