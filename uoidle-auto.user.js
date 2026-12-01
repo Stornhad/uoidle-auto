@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.12
+// @version      5.8.13
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -706,13 +706,15 @@
         const mt = txt.match(/(?:Active|Ativ[oa])\s*[\u2014\u2013:\-]?\s*((?:\d+\s*(?:d|h|min|m)\s*)+)/i); let restMin = 0;
         if (ativa && mt) { const g = u => +((mt[1].match(new RegExp('(\\d+)\\s*' + u + '(?![a-z])', 'i')) || [])[1] || 0); restMin = g('d') * 1440 + g('h') * 60 + g('min') + g('m'); }
         else if (ativa) restMin = 9999; // ativa sem contagem (ex.: Compassion "até morrer"): nunca renovar às cegas
-        if (ativa && restMin > 20) continue;
+        /* v5.8.13: Compassion acaba na morte, mas o painel pode continuar mostrando 'ativa' logo depois. Se houve morte depois da última ativação que o script fez, ignora o painel e ativa de novo. */
+        const kc = 'compassion.' + nomePersonagem(), forcarComp = id === 1 && LS.get('mortes.recente', 0) > LS.get(kc, 0);
+        if (ativa && restMin > 20 && !forcarComp) continue;
         const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
         { const og = ouroAtual(), reserva = id === 1 ? (cfg.reservaCompassion ?? cfg.ouroMinimo ?? 5000) : (cfg.reservaOuro ?? 30000); /* v5.8.4: Compassion (perde 15% em vez de 40% de XP na morte) tem prioridade: só respeita o ouro mínimo */ if (og != null && og - custo < reserva) { log(`virtude ${nome}: ouro ${og} - ${custo} abaixo da reserva (${reserva}), não ativei`); continue; } }
         if (custo > tetoOuro) { log(`virtude ${nome}: custo ${custo} acima do teto (${tetoOuro}), não ativei`); continue; }
         const b = [...w.querySelectorAll('.virtude-painel button')].find(x => /^(Activate|Renew|Ativar|Renovar)/i.test(x.innerText.trim()));
         if (!b || b.disabled) { log(`virtude ${nome}: botão indisponível (sem ouro?)`); continue; }
-        b.click(); await sleep(900); log(`virtude ${nome} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`);
+        b.click(); await sleep(900); log(`virtude ${nome} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (id === 1) LS.set('compassion.' + nomePersonagem(), Date.now());
       }
       w.querySelector('.gump-frame-close')?.click();
     } catch (e) { log('virtudes falhou: ' + e.message); }
@@ -1103,9 +1105,9 @@
       if (nome && LS.get('semEquip.' + nome, 0) > Date.now() - 2 * 36e5 && cfg.checarEquipamento !== false) { if (cacando()) await sairDaCacaEsperar(); return; }
       /* v5.7 reparo agendado a cada 3 h (a conta VIP não passa pelo reabastecimento): sai da caça só se houver peça gasta */
       if (cfg.reparar && nome && !janelaBoss() && Date.now() - LS.get('t.reparoAgendado.' + nome, 0) > 60 * 60e3) { LS.set('t.reparoAgendado.' + nome, Date.now()); const it = await lerEquipamento(); if (it && it.some(i => i.dur != null && i.durMax && i.dur / i.durMax < 0.7)) { log('reparo agendado: peças abaixo de 70%'); await sairDaCacaEsperar(); await repararTudo(); return; } }
+      if (cfg.manterVirtudes !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 60 * 60e3 || (LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0) && Date.now() - LS.get('mortes.recente', 0) > 30e3))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
       /* v5.7 PAUSA após morte: fora da caça e do grupo por pausaMorteMin */
       if (nome && LS.get('pausa.' + nome, 0) > Date.now()) { if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) await sairDoGrupo(); badge(`pausa após morte: volta em ${Math.ceil((LS.get('pausa.' + nome, 0) - Date.now()) / 60e3)} min`); return; }
-      if (cfg.manterVirtudes !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 60 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
       // estoque dos workers enche em 12 h: se passaram 8 h sem coletar e não estou em grupo, vou coletar
@@ -1277,7 +1279,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.12', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.13', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
