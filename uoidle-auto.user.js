@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.8
+// @version      5.8.9
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -729,7 +729,7 @@
     { const ileg = itens.filter(i => i.ilegivel).length; if (ileg) log(`equipamento: ${ileg} peça(s) com tooltip ilegível (contam como presentes)`); }
     log(`equip ${nome}: ` + (itens.filter(i => i.nome).map(i => `${i.nome} ${i.dur ?? '?'}/${i.durMax ?? '?'}`).join(', ') || 'NADA vestido'));
     if (faltando.length) { log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (confirmado em 2 leituras): não caça até repor`); badge(`⚠ ${nome} sem ${faltando.join(' e ')}`); return 'falta'; }
-    LS.set('semEquip.' + nome, 0);
+    LS.set('semEquip.' + nome, 0); LS.set('faltaEquip.' + nome, 0);
     const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax < (cfg.durMinima ?? 0.4));
     if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(); return 'reparou'; }
     return 'ok';
@@ -1001,7 +1001,7 @@
   const personagemDoBoss = () => {
     const chars = LS.get('chars', []), nome = nomePersonagem(), zs = LS.get('zerados', {});
     const semEnergia = c => c.nome === nome ? (energiaMin() ?? 0) <= 5 : !!(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3);
-    const parado = c => LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5, semEq = c => LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5;
+    const parado = c => LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5, semEq = c => LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5 || LS.get('faltaEquip.' + c.nome, 0) > Date.now() - 12 * 36e5;
     const livres = chars.filter(c => !semEnergia(c) && !parado(c) && !semEq(c));
     const ord = chars.slice().sort((a, b) => b.nivel - a.nivel), topo = ord[0];
     const esc = livres.find(c => c.nome === cfg.personagemGauntlet) || livres.slice().sort((a, b) => b.nivel - a.nivel)[0] || null;
@@ -1082,7 +1082,7 @@
         LS.set('t.equip.' + nome, Date.now());
         const st = await verificarEquipamento();
         if (st === 'falta') {
-          LS.set('semEquip.' + nome, Date.now());
+          LS.set('semEquip.' + nome, Date.now()); LS.set('faltaEquip.' + nome, Date.now()); // v5.8.9: lembra por 12 h para não trocar para ele só por causa do boss
           if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) await sairDoGrupo();
           if (LS.get('chars', []).length > 1) { log(`${nome} sem equipamento: passo a vez a outro personagem (volto em ~2 h)`); LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); }
           return;
@@ -1266,7 +1266,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.8', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.9', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
