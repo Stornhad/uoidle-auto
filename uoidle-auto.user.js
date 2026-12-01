@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.13
+// @version      5.8.14
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -59,7 +59,7 @@
     margemSoloFragil: -6,   // v5.7: mago/arqueiro: caçada própria com rec <= nível - 6
     pausaMorteMin: 10,      // v5.7: depois de morrer, fora da caça por N minutos
     reservaOuro: 30000,     // v5.7: virtudes só gastam o que passa dessa reserva
-    manterVirtudes: true, checarEquipamento: true, virtudes: [1, 2, 4], virtudesOuroMax: 60000, durMinima: 0.6,
+    manterVirtudes: true, checarEquipamento: true, virtudesNomes: ['Compassion', 'Spirituality', 'Honesty', 'Justice'], virtudesOuroMax: 60000, durMinima: 0.6,
   };
   let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
@@ -692,30 +692,36 @@
   };
   const resumoEquip = () => { const e = LS.get('equip.' + nomePersonagem(), null); if (!e) return 'ainda não lido'; const l = e.itens.filter(i => i.nome).map(i => ({ espaco: CAMADAS[i.camada] || i.camada, item: i.nome, durabilidade: i.dur != null ? `${i.dur}/${i.durMax}` : '-', raridade: i.raridade || '', material: i.material, magico: i.magico ? 'sim' : '' })); console.table(l); console.log('Vazios:', e.itens.filter(i => !i.nome).map(i => CAMADAS[i.camada] || i.camada).join(', ')); return l; };
   // Compra reposição no Ferreiro (aba Buy): procura o item pelo nome no detalhe da loja e compra 1
+  /* v5.8.14: virtudes pelo NOME (o id do slot não é confiável). Compassion (perde 15% em vez de 40%) e Spirituality (sem ela, cada peça vestida tem 10% de chance de se perder para sempre na morte) acabam na morte: são reativadas depois de cada morte e só respeitam o ouro mínimo. */
+  const VIRT_MORTE = ['Compassion', 'Spirituality'];
   const manterVirtudes = async () => {
     try {
-      const alvo = cfg.virtudes || [1, 2, 4], tetoOuro = cfg.virtudesOuroMax || 60000;
+      const alvo = cfg.virtudesNomes || ['Compassion', 'Spirituality', 'Honesty', 'Justice'], tetoOuro = cfg.virtudesOuroMax || 60000;
       if (!q('[data-virtude]')) { qa('button.chrome-familia').find(b => /^Character/i.test(b.innerText.trim()))?.click(); await sleep(500); qa('button.chrome-icon').find(b => /Virtues|Virtudes/i.test(b.innerText))?.click(); await sleep(1000); }
       const w = qa('.gump-frame').find(f => /VIRTUES|VIRTUDES/i.test(f.innerText)); if (!w) return;
-      for (const id of alvo) {
-        const slot = w.querySelector(`[data-virtude="${id}"]`); if (!slot) continue;
+      const ordem = [...w.querySelectorAll('[data-virtude]')];
+      const lidos = [];
+      for (const slot of ordem) {
         slot.click(); await sleep(350);
         const txt = w.querySelector('.virtude-painel')?.innerText.replace(/\s+/g, ' ') || '';
-        const nome = (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || String(id);
+        const nome = (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || slot.getAttribute('data-virtude');
+        lidos.push(nome);
+        const nomeAlvo = alvo.find(a => a.toLowerCase() === String(nome).toLowerCase()); if (!nomeAlvo) continue;
         const ativa = slot.dataset.ativa === '1' || /(?:Active|Ativ[oa])\s*[\u2014\u2013-]\s*\d/i.test(txt);
         const mt = txt.match(/(?:Active|Ativ[oa])\s*[\u2014\u2013:\-]?\s*((?:\d+\s*(?:d|h|min|m)\s*)+)/i); let restMin = 0;
         if (ativa && mt) { const g = u => +((mt[1].match(new RegExp('(\\d+)\\s*' + u + '(?![a-z])', 'i')) || [])[1] || 0); restMin = g('d') * 1440 + g('h') * 60 + g('min') + g('m'); }
-        else if (ativa) restMin = 9999; // ativa sem contagem (ex.: Compassion "até morrer"): nunca renovar às cegas
-        /* v5.8.13: Compassion acaba na morte, mas o painel pode continuar mostrando 'ativa' logo depois. Se houve morte depois da última ativação que o script fez, ignora o painel e ativa de novo. */
-        const kc = 'compassion.' + nomePersonagem(), forcarComp = id === 1 && LS.get('mortes.recente', 0) > LS.get(kc, 0);
-        if (ativa && restMin > 20 && !forcarComp) continue;
+        else if (ativa) restMin = 9999; // ativa sem contagem ("até morrer")
+        const deMorte = VIRT_MORTE.includes(nomeAlvo), kc = 'virtMorte.' + nomeAlvo + '.' + nomePersonagem();
+        const forcar = deMorte && LS.get('mortes.recente', 0) > LS.get(kc, 0); // houve morte depois da última ativação feita pelo script
+        if (ativa && restMin > 20 && !forcar) continue;
         const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
-        { const og = ouroAtual(), reserva = id === 1 ? (cfg.reservaCompassion ?? cfg.ouroMinimo ?? 5000) : (cfg.reservaOuro ?? 30000); /* v5.8.4: Compassion (perde 15% em vez de 40% de XP na morte) tem prioridade: só respeita o ouro mínimo */ if (og != null && og - custo < reserva) { log(`virtude ${nome}: ouro ${og} - ${custo} abaixo da reserva (${reserva}), não ativei`); continue; } }
+        { const og = ouroAtual(), reserva = deMorte ? (cfg.ouroMinimo ?? 5000) : (cfg.reservaOuro ?? 30000); if (og != null && og - custo < reserva) { log(`virtude ${nome}: ouro ${og} - ${custo} abaixo da reserva (${reserva}), não ativei`); continue; } }
         if (custo > tetoOuro) { log(`virtude ${nome}: custo ${custo} acima do teto (${tetoOuro}), não ativei`); continue; }
         const b = [...w.querySelectorAll('.virtude-painel button')].find(x => /^(Activate|Renew|Ativar|Renovar)/i.test(x.innerText.trim()));
         if (!b || b.disabled) { log(`virtude ${nome}: botão indisponível (sem ouro?)`); continue; }
-        b.click(); await sleep(900); log(`virtude ${nome} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (id === 1) LS.set('compassion.' + nomePersonagem(), Date.now());
+        b.click(); await sleep(900); log(`virtude ${nome} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (deMorte) LS.set(kc, Date.now());
       }
+      if (!alvo.every(a => lidos.some(l => String(l).toLowerCase() === a.toLowerCase())) && Date.now() - LS.get('t.virtLidas', 0) > 6 * 36e5) { LS.set('t.virtLidas', Date.now()); log(`virtudes no painel: ${lidos.join(', ')}`); }
       w.querySelector('.gump-frame-close')?.click();
     } catch (e) { log('virtudes falhou: ' + e.message); }
   };
@@ -1279,7 +1285,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.13', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.14', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
