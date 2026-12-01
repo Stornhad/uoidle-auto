@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.17
+// @version      5.8.18
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -668,8 +668,11 @@
     const kLido = 'mortes.lido.' + nome, ultLido = LS.get(kLido, 0); LS.set(kLido, agora); // v5.8.11: quando o script leu o log deste personagem pela última vez
     for (const mo of mortes) { cont[mo.hm + '|' + mo.monstro] = (cont[mo.hm + '|' + mo.monstro] || 0) + 1; mo.sig = mo.hm + '|' + mo.monstro + '|' + cont[mo.hm + '|' + mo.monstro]; }
     if (!vistas) { LS.set('mortes.sig.' + nome, mortes.map(m => ({ s: m.sig, t: agora }))); return; } // 1ª leitura (mesmo com log vazio): só marca o que já existia
-    const conhecidas = new Set(vistas.map(v => v.s)); let novas = mortes.filter(m => !conhecidas.has(m.sig));
-    LS.set('mortes.sig.' + nome, vistas.filter(v => agora - v.t < 24 * 36e5).concat(novas.map(m => ({ s: m.sig, t: agora }))));
+    const conhecidas = new Set(vistas.map(v => v.s)); let novas = mortes.filter(m => !conhecidas.has(m.sig)); const todasNovas = novas;
+    /* v5.8.18: o jogo devolve até 500 linhas de histórico ao recarregar a página. Só vale morte com horário (hh:mm escrito pelo próprio jogo) de no máximo 10 min atrás; o resto é marcado como visto e ignorado. */
+    { const d = new Date(), agoraMin = d.getHours() * 60 + d.getMinutes(); const idade = hm => { const [h, m] = hm.split(':').map(Number); return (agoraMin - (h * 60 + m) + 1440) % 1440; };
+      const antigas = novas.filter(m => idade(m.hm) > 10); if (antigas.length) { log(`log do jogo: ${antigas.length} morte(s) antiga(s) no histórico (mais de 10 min): ignoradas`); novas = novas.filter(m => idade(m.hm) <= 10); } }
+    LS.set('mortes.sig.' + nome, vistas.filter(v => agora - v.t < 24 * 36e5).concat(todasNovas.map(m => ({ s: m.sig, t: agora }))));
     /* v5.8.11: o log do jogo guarda mortes de horas atrás. Se o script ficou mais de 20 min sem ler este personagem (outro personagem ativo, offline), as mortes 'novas' são do passado: só marca, sem pausa nem bloqueio de família. */
     if (novas.length && agora - ultLido > 20 * 60e3) { log(`log do jogo: ${novas.length} morte(s) de antes desta sessão (o personagem ficou fora do script): ignoradas, sem pausa`); return; }
     if (novas.length > 3) { log(`log do jogo: ${novas.length} mortes de uma vez: trato só a mais recente`); novas = novas.slice(-1); }
@@ -1299,7 +1302,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.17', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.18', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
