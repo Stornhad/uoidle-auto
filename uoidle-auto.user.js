@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.19
+// @version      5.8.20
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -115,7 +115,7 @@
     for (const cr of criaturasMissao()) {
       const card = slug(cr); if (cards.length && !cards.includes(card)) continue;
       const fam = familiaDoMonstro(cr); if (!fam) continue;
-      for (const dif of DIFS.slice(0, DIFS.indexOf(cfg.difMaxSolo) + 1)) {
+      for (const dif of difsSolo()) {
         const rec = recEfetivo(fam, dif); if (rec == null || rec > tetoSolo(nivel)) continue;
         if (!bestM || DIFS.indexOf(dif) > DIFS.indexOf(bestM.dif)) bestM = { fam, card, dif, rec, missao: true };
       }
@@ -124,7 +124,7 @@
     let best = null;
     for (const [fam, f] of Object.entries(BESTIARIO)) {
       if (!f.card || rendeBaixo(fam, true)) continue; // rendeu menos da metade da melhor caçada medida (ex.: Troll a 8%/h)
-      for (const dif of DIFS.slice(0, DIFS.indexOf(cfg.difMaxSolo) + 1)) {
+      for (const dif of difsSolo()) {
         const rec = recEfetivo(fam, dif); if (rec == null) continue;
         if (rec <= tetoSolo(nivel) && (!best || rec > best.rec || (rec === best.rec && DIFS.indexOf(dif) > DIFS.indexOf(best.dif))))
           best = { fam, card: f.card, dif, rec };
@@ -158,7 +158,9 @@
       };
     } catch { return { timeout: setTimeout.bind(window), interval: setInterval.bind(window), clear: i => { clearTimeout(i); clearInterval(i); } }; }
   })();
-  const sleep = ms => new Promise(r => TW.timeout(r, ms));
+  /* v5.8.20: pausa de verdade: gravada no navegador (sobrevive a recarga) e toda espera interna aborta a ação em andamento */
+  const estaPausado = () => { try { return JSON.parse(localStorage.getItem('uoAuto.pausado') || 'false') === true; } catch { return false; } };
+  const sleep = ms => new Promise((r, j) => TW.timeout(() => (estaPausado() ? j(new Error('pausado')) : r()), ms));
   const vis = el => el && el.offsetParent !== null;
   const q = s => [...document.querySelectorAll(s)].find(vis);
   const qa = s => [...document.querySelectorAll(s)].filter(vis);
@@ -233,7 +235,8 @@
   const sairDoGrupo = async () => { try { await abrirGrupo(); } catch (e) {} for (let i = 0; i < 3 && (q('.party-sair') || emGrupo()); i++) { q('.party-sair')?.click(); await sleep(900); } return !q('.party-sair'); };
   const ajusteChar = () => { const a = LS.get('ajusteMorte', {})[nomePersonagem()]; if (!a) return 0; return Math.max(0, a.v - 5 * Math.floor((Date.now() - a.t) / (3 * 36e5))); };
   const morreuEm = fam => { const m = (LS.get('mortes', {})[nomePersonagem()] || {})[fam]; return !!m && m > Date.now() - 12 * 36e5; };
-  const tetoSolo = nivel => nivel + (ehFragilClasse(classeEfetiva()) ? (cfg.margemSoloFragil ?? -6) : cfg.margemSolo);
+  const tetoSolo = nivel => nivel + (ehFragilClasse(classeEfetiva()) ? (cfg.margemSoloFragil ?? -6) : cfg.margemSolo) - (semProtecao() ? 5 : 0); // v5.8.20: sem Compassion/Spirituality, 5 níveis mais fácil
+  const difsSolo = () => DIFS.slice(0, Math.min(DIFS.indexOf(cfg.difMaxSolo), semProtecao() ? DIFS.indexOf('facil') : 99) + 1);
   const energiaZerada = () => { const e = q('.chrome-id-energia-tempo'); if (!e) return false; const t = e.innerText.trim(); return /^0\s*(min|h)?$/i.test(t) || /^0\s*h\s*0\s*min$/i.test(t) || /sem energia|no energy|out of energy/i.test(t); };
   const energiaMin = () => { const t = q('.chrome-id-energia-tempo')?.innerText || ''; const h = +(t.match(/(\d+)\s*h/) || [0, 0])[1]; const m = +(t.match(/(\d+)\s*min/) || [0, 0])[1]; return t ? h * 60 + m : null; };
   const nomePersonagem = () => (q('.chrome-portrait-wrap')?.parentElement?.innerText.split('\n')[1] || '').trim();
@@ -652,6 +655,7 @@
     if (lider && !ehMeu(lider) && nLider >= 3) { const lr = LS.get('liderRuim', {}); lr[lider] = agora + 5 * 36e5; LS.set('liderRuim', lr); travaLider = true; } // a checagem usa 'há menos de 1 h': agora + 5 h = 6 h
     const n30 = hist.filter(x => agora - x.t < 30 * 60e3).length;
     const pausaMin = n30 >= 3 ? 15 : (cfg.pausaMorteMin ?? 2);
+    marcarPendentes(VIRT_MORTE, agora, 'morte detectada');
     LS.set('mortes.recente', agora); LS.set('pausa.' + nome, agora + pausaMin * 60e3); LS.set('portao.' + nome, agora); LS.set('pausaSair.' + nome, travaLider || n30 >= 3);
     if (travaLider || n30 >= 3) LS.set('ultimoGrupo', {});
     log(`${simulada ? '[SIMULADA] ' : ''}MORTE (log do jogo): ${nome} morreu para ${monstro || '?'}${xp ? `, -${xp} XP` : ''}${nvAntes ? `, nível ${nvAntes}→${nvDepois}` : ''}. ${lider ? `${nLider} morte(s) no grupo de ${lider} em 1 h` : 'sem grupo'}${travaLider ? ` → saindo e ignorando ${lider} por 6 h` : ''}; ${n30} em 30 min; ${nFam} em ${fam}/12 h${nFam >= 3 ? ' → família evitada por 12 h' : ''}; pausa de ${pausaMin} min`);
@@ -667,8 +671,14 @@
     for (let i = 0; i < linhas.length; i++) {
       const m = linhas[i].match(/^(\d{1,2}:\d{2}).*You died \((.*?)\)/); if (!m) continue;
       const det = (linhas[i + 1] || '').match(/morreu \(.*?\)\.\s*([\d.]+)\s*XP(?:.*?(\d+)\s*[→>-]+\s*(\d+))?/i) || (linhas[i + 1] || '').match(/morreu \(.*?\)\.\s*([\d.]+)\s*XP/i);
-      mortes.push({ hm: m[1], monstro: m[2], xp: det ? det[1] : '', a: det && det[2], d: det && det[3] });
+      const acab = ((linhas[i + 1] || '').match(/acabaram:\s*([^.]+)/i) || [])[1];
+      mortes.push({ hm: m[1], monstro: m[2], xp: det ? det[1] : '', a: det && det[2], d: det && det[3], acab: acab ? acab.split(/\s*,\s*/).map(s => s.trim()) : null });
     }
+    /* v5.8.20: reserva da detecção de morte. A linha do jogo 'Virtues até a morte acabaram: X, Y' (até 60 min atrás) marca X e Y como pendentes se o script não as ativou depois dela. */
+    { const ts = hm => { const [h, mi] = hm.split(':').map(Number); const d = new Date(); d.setHours(h, mi, 0, 0); if (d.getTime() > Date.now() + 60e3) d.setDate(d.getDate() - 1); return d.getTime(); };
+      for (const mm of mortes) { if (!mm.acab) continue; const tm = ts(mm.hm); if (Date.now() - tm > 60 * 60e3) continue;
+        const p = pendVirt(nome); const falt = mm.acab.filter(v => VIRT_MORTE.includes(v) && LS.get('virtMorte.' + v + '.' + nome, 0) < tm && !(p && p.lista.includes(v)));
+        if (falt.length) marcarPendentes(falt, tm, 'log do jogo: virtudes acabaram'); } }
     const vistas = LS.get('mortes.sig.' + nome, null); const agora = Date.now(), cont = {};
     const kLido = 'mortes.lido.' + nome, ultLido = LS.get(kLido, 0); LS.set(kLido, agora); // v5.8.11: quando o script leu o log deste personagem pela última vez
     for (const mo of mortes) { cont[mo.hm + '|' + mo.monstro] = (cont[mo.hm + '|' + mo.monstro] || 0) + 1; mo.sig = mo.hm + '|' + mo.monstro + '|' + cont[mo.hm + '|' + mo.monstro]; }
@@ -713,38 +723,71 @@
   };
   const resumoEquip = () => { const e = LS.get('equip.' + nomePersonagem(), null); if (!e) return 'ainda não lido'; const l = e.itens.filter(i => i.nome).map(i => ({ espaco: CAMADAS[i.camada] || i.camada, item: i.nome, durabilidade: i.dur != null ? `${i.dur}/${i.durMax}` : '-', raridade: i.raridade || '', material: i.material, magico: i.magico ? 'sim' : '' })); console.table(l); console.log('Vazios:', e.itens.filter(i => !i.nome).map(i => CAMADAS[i.camada] || i.camada).join(', ')); return l; };
   // Compra reposição no Ferreiro (aba Buy): procura o item pelo nome no detalhe da loja e compra 1
-  /* v5.8.14: virtudes pelo NOME (o id do slot não é confiável). Compassion (perde 15% em vez de 40%) e Spirituality (sem ela, cada peça vestida tem 10% de chance de se perder para sempre na morte) acabam na morte: são reativadas depois de cada morte e só respeitam o ouro mínimo. */
+  /* v5.8.20: virtudes. Compassion e Spirituality acabam na morte (as outras contam 24 h e sobrevivem). Depois de uma morte elas ficam PENDENTES (virtPend.<nome>) e o script tenta em +1, +2, +3 e +8 min e depois a cada 10 min, relendo o painel para confirmar. Prioridade: Compassion. Sem ouro: tenta de novo assim que o ouro chegar ao custo. Enquanto houver pendência, a caça fica conservadora (semProtecao). */
   const VIRT_MORTE = ['Compassion', 'Spirituality'];
-  const manterVirtudes = async () => {
+  const ESPERAS_VIRT = [1, 2, 3, 8]; // minutos depois da morte; depois disso, a cada 10
+  const pendVirt = (nome = nomePersonagem()) => LS.get('virtPend.' + nome, null);
+  const semProtecao = (nome = nomePersonagem()) => { const p = pendVirt(nome); return !!(p && p.lista && p.lista.length); };
+  const marcarPendentes = (lista, tMorte, origem) => {
+    const nome = nomePersonagem(); if (!nome) return;
+    const p = pendVirt(nome) || { lista: [], desde: tMorte, tent: 0 };
+    for (const v of lista) if (VIRT_MORTE.includes(v) && !p.lista.includes(v)) p.lista.push(v);
+    p.lista.sort((a, b) => VIRT_MORTE.indexOf(a) - VIRT_MORTE.indexOf(b)); // Compassion primeiro
+    if (tMorte > (p.desde || 0) + 60e3 || !p.tent) { p.desde = Math.max(tMorte, p.desde || 0); p.tent = 0; }
+    p.prox = p.desde + ESPERAS_VIRT[0] * 60e3; LS.set('virtPend.' + nome, p);
+    log(`virtudes pendentes (${origem}): ${p.lista.join(', ')}; 1ª tentativa em 1 min; caça conservadora até confirmar`);
+  };
+  const manterVirtudes = async (soPendentes = false) => {
+    const res = { ok: [], falha: {}, semOuro: 0 };
     try {
-      const alvo = cfg.virtudesNomes || ['Compassion', 'Spirituality', 'Honesty', 'Justice'], tetoOuro = cfg.virtudesOuroMax || 60000;
+      const pn = nomePersonagem(), pend = pendVirt(pn)?.lista || [];
+      const alvo = soPendentes ? pend.slice() : (cfg.virtudesNomes || ['Compassion', 'Spirituality', 'Honesty', 'Justice']), tetoOuro = cfg.virtudesOuroMax || 60000;
+      if (!alvo.length) return res;
       if (!q('[data-virtude]')) { qa('button.chrome-familia').find(b => /^Character/i.test(b.innerText.trim()))?.click(); await sleep(500); qa('button.chrome-icon').find(b => /Virtues|Virtudes/i.test(b.innerText))?.click(); await sleep(1000); }
-      const w = qa('.gump-frame').find(f => /VIRTUES|VIRTUDES/i.test(f.innerText)); if (!w) return;
-      const ordem = [...w.querySelectorAll('[data-virtude]')];
-      const lidos = [];
-      for (const slot of ordem) {
-        slot.click(); await sleep(350);
-        const txt = w.querySelector('.virtude-painel')?.innerText.replace(/\s+/g, ' ') || '';
-        const nome = (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || slot.getAttribute('data-virtude');
-        lidos.push(nome);
-        const nomeAlvo = alvo.find(a => a.toLowerCase() === String(nome).toLowerCase()); if (!nomeAlvo) continue;
-        const ativa = slot.dataset.ativa === '1' || /(?:Active|Ativ[oa])\s*[\u2014\u2013-]\s*\d/i.test(txt);
-        const mt = txt.match(/(?:Active|Ativ[oa])\s*[\u2014\u2013:\-]?\s*((?:\d+\s*(?:d|h|min|m)\s*)+)/i); let restMin = 0;
+      const w = qa('.gump-frame').find(f => /VIRTUES|VIRTUDES/i.test(f.innerText)); if (!w) { alvo.forEach(a => { res.falha[a] = 'painel não abriu'; }); return res; }
+      const lerSlot = async slot => { slot.click(); await sleep(350); const txt = w.querySelector('.virtude-painel')?.innerText.replace(/\s+/g, ' ') || ''; return { txt, nome: (txt.match(/^\s*([A-Za-zÀ-ú]+)/) || [])[1] || slot.getAttribute('data-virtude'), ativa: slot.dataset.ativa === '1' || /(?:Active|Ativ[oa])\s*[—–-]\s*\d/i.test(txt) }; };
+      const slots = {}; const lidos = [];
+      for (const slot of w.querySelectorAll('[data-virtude]')) { const r = await lerSlot(slot); slots[String(r.nome).toLowerCase()] = slot; lidos.push(r.nome); }
+      for (const nomeAlvo of alvo) { // na ordem de prioridade (Compassion primeiro)
+        const slot = slots[nomeAlvo.toLowerCase()]; if (!slot) { res.falha[nomeAlvo] = 'não achei no painel'; continue; }
+        const { txt, ativa } = await lerSlot(slot);
+        const mt = txt.match(/(?:Active|Ativ[oa])\s*[—–:\-]?\s*((?:\d+\s*(?:d|h|min|m)\s*)+)/i); let restMin = 0;
         if (ativa && mt) { const g = u => +((mt[1].match(new RegExp('(\\d+)\\s*' + u + '(?![a-z])', 'i')) || [])[1] || 0); restMin = g('d') * 1440 + g('h') * 60 + g('min') + g('m'); }
         else if (ativa) restMin = 9999; // ativa sem contagem ("até morrer")
-        const deMorte = VIRT_MORTE.includes(nomeAlvo), kc = 'virtMorte.' + nomeAlvo + '.' + nomePersonagem();
-        const forcar = deMorte && LS.get('mortes.recente', 0) > LS.get(kc, 0); // houve morte depois da última ativação feita pelo script
-        if (ativa && restMin > 20 && !forcar) continue;
+        const deMorte = VIRT_MORTE.includes(nomeAlvo);
+        if (ativa && (restMin > 20 || deMorte)) { if (pend.includes(nomeAlvo)) { res.ok.push(nomeAlvo); log(`virtude ${nomeAlvo}: já está ativa`); } continue; } // a tentativa é 1 min+ depois da morte: o painel já atualizou
         const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
-        { const og = ouroAtual(), reserva = deMorte ? (cfg.ouroMinimo ?? 5000) : (cfg.reservaOuro ?? 30000); if (og != null && og - custo < reserva) { log(`virtude ${nome}: ouro ${og} - ${custo} abaixo da reserva (${reserva}), não ativei`); continue; } }
-        if (custo > tetoOuro) { log(`virtude ${nome}: custo ${custo} acima do teto (${tetoOuro}), não ativei`); continue; }
+        const og = ouroAtual(), reserva = deMorte ? (cfg.ouroMinimo ?? 5000) : (cfg.reservaOuro ?? 30000);
+        if (og != null && og - custo < reserva) { res.falha[nomeAlvo] = `sem ouro (${og} de ${custo + reserva})`; if (deMorte) res.semOuro = res.semOuro || custo + reserva; continue; }
+        if (custo > tetoOuro) { res.falha[nomeAlvo] = `custo ${custo} acima do teto`; continue; }
         const b = [...w.querySelectorAll('.virtude-painel button')].find(x => /^(Activate|Renew|Ativar|Renovar)/i.test(x.innerText.trim()));
-        if (!b || b.disabled) { log(`virtude ${nome}: botão indisponível (sem ouro?)`); continue; }
-        b.click(); await sleep(900); log(`virtude ${nome} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (deMorte) LS.set(kc, Date.now());
+        if (!b || b.disabled) { res.falha[nomeAlvo] = 'botão indisponível'; continue; }
+        b.click(); await sleep(1200);
+        const conf = await lerSlot(slot); // confirma relendo o painel
+        if (conf.ativa) { res.ok.push(nomeAlvo); log(`virtude ${nomeAlvo} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (deMorte) LS.set('virtMorte.' + nomeAlvo + '.' + pn, Date.now()); }
+        else res.falha[nomeAlvo] = 'cliquei mas o painel não confirmou';
       }
-      if (!alvo.every(a => lidos.some(l => String(l).toLowerCase() === a.toLowerCase())) && Date.now() - LS.get('t.virtLidas', 0) > 6 * 36e5) { LS.set('t.virtLidas', Date.now()); log(`virtudes no painel: ${lidos.join(', ')}`); }
+      if (!soPendentes && !alvo.every(a => lidos.some(l => String(l).toLowerCase() === a.toLowerCase())) && Date.now() - LS.get('t.virtLidas', 0) > 6 * 36e5) { LS.set('t.virtLidas', Date.now()); log(`virtudes no painel: ${lidos.join(', ')}`); }
       w.querySelector('.gump-frame-close')?.click();
-    } catch (e) { log('virtudes falhou: ' + e.message); }
+    } catch (e) { if (e && e.message === 'pausado') throw e; log('virtudes falhou: ' + e.message); }
+    return res;
+  };
+  // rodada de pendências: chamada pelo tick
+  const cuidarVirtPendentes = async () => {
+    const nome = nomePersonagem(), p = pendVirt(nome); if (!p || !p.lista?.length) return false;
+    const agora = Date.now(), ouroOk = p.semOuro && (ouroAtual() ?? 0) >= p.semOuro;
+    if (agora < (p.prox || 0) && !ouroOk) return false;
+    p.tent = (p.tent || 0) + 1;
+    const r = await manterVirtudes(true);
+    p.lista = p.lista.filter(v => !r.ok.includes(v));
+    p.semOuro = r.semOuro || 0;
+    const espera = p.tent < ESPERAS_VIRT.length ? (p.desde + ESPERAS_VIRT[p.tent] * 60e3) : agora + 10 * 60e3;
+    p.prox = Math.max(espera, agora + 30e3);
+    LS.set('virtPend.' + nome, p);
+    const falhas = Object.entries(r.falha).map(([k, v]) => `${k} falhou (${v})`);
+    log(`virtudes pós-morte (tentativa ${p.tent}): ${[...r.ok.map(v => v + ' ok'), ...falhas].join(', ') || 'nada a fazer'}${p.lista.length ? `; próxima em ${Math.round((p.prox - agora) / 60e3)} min${p.semOuro ? ` ou quando o ouro chegar a ${p.semOuro}` : ''}` : '; protegido de novo'}`);
+    if (p.lista.length && p.tent === 3) log(`ALERTA: ${nome} sem ${p.lista.join(' e ')} depois de 3 tentativas: caçando em modo conservador`);
+    return true;
   };
   /* v5.7: trava simples. Todas as classes precisam de arma (mago: cajado) e peito inteiros (durabilidade > 0). Leitura que falha NÃO bloqueia: só registra. Sem compra automática: a reposição é do dono. */
   const verificarEquipamento = async () => {
@@ -830,6 +873,7 @@
     const dentro = !!q('[data-boss-meu-dano]') || !!q('[data-boss-sair]') || !!q('[data-boss-saindo]');
     if (dentro) { if (!noBoss) log('na arena do boss'); noBoss = true; return true; }
     const entrar = q('[data-boss-entrar]');
+    if (entrar && semProtecao()) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} sem Compassion/Spirituality, não entro`); tentBoss = 99; return false; } // v5.8.20
     if (entrar && (nivelPersonagem() || 0) < (cfg.nivelMinBoss ?? 25)) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} (nível ${nivelPersonagem()}) abaixo do nível mínimo ${cfg.nivelMinBoss ?? 25}, não entro`); tentBoss = 99; return false; } // v5.8.12
     if (!entrar || tentBoss >= 6) return false; // fora da arena: se estava no boss, ele acabou (antes ficava parado até hh:58)
     tentBoss++;
@@ -872,6 +916,7 @@
       const missao = ehMissao(monstro) || (!!fam && criaturasMissao().some(cr => familiaDoMonstro(cr) === fam));
       return { lider, n, lim, dif, monstro, rec, botao, amigo, daGuilda, missao, meu };
     }).filter(x => !soAmigos || x.amigo)
+      .filter(x => !semProtecao() || (x.amigo && x.n >= 3)) // v5.8.20: sem as virtudes, só grupo da guilda/amigo/meu com 3+
       .filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
@@ -1051,6 +1096,7 @@
   };
   const tick = async () => {
     ultimoTick = Date.now();
+    if (estaPausado()) { badge('⏸ pausado (clique para retomar)'); return; } // v5.8.20
     /* v5.8.15: um passo que espera algo da tela que nunca aparece prendia o ciclo para sempre (o jogo seguia caçando, o script parava: virtudes, troca, reparo). Preso há mais de 5 min: registra o último passo e recarrega a página (o mesmo recurso do vigia de 15 min). Não libera o ciclo sem recarregar, para não rodar dois ao mesmo tempo. */
     if (ocupado) { if (Date.now() - ocupadoDesde > 5 * 60e3 && Date.now() - LS.get('ultimoReload', 0) > 5 * 60e3) { log(`ciclo travado há ${Math.round((Date.now() - ocupadoDesde) / 60e3)} min (último registro antes: ${String(logAntes).slice(0, 120)}): recarregando`); LS.set('ultimoReload', Date.now()); location.reload(); } return; }
     ocupado = true; ocupadoDesde = Date.now(); logAntes = logs[logs.length - 1] || '';
@@ -1133,7 +1179,7 @@
       if (nome && LS.get('semEquip.' + nome, 0) > Date.now() - 2 * 36e5 && cfg.checarEquipamento !== false) { if (cacando()) await sairDaCacaEsperar(); return; }
       /* v5.7 reparo agendado a cada 3 h (a conta VIP não passa pelo reabastecimento): sai da caça só se houver peça gasta */
       if (cfg.reparar && nome && !janelaBoss() && Date.now() - LS.get('t.reparoAgendado.' + nome, 0) > 60 * 60e3) { LS.set('t.reparoAgendado.' + nome, Date.now()); const it = await lerEquipamento(); if (it && it.some(i => i.dur != null && i.durMax && i.dur / i.durMax < 0.7)) { log('reparo agendado: peças abaixo de 70%'); await sairDaCacaEsperar(); await repararTudo(); return; } }
-      if (cfg.manterVirtudes !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.virtudes.' + nome, 0) > 60 * 60e3 || (LS.get('mortes.recente', 0) > LS.get('t.virtudes.' + nome, 0) && Date.now() - LS.get('mortes.recente', 0) > 30e3))) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); }
+      if (cfg.manterVirtudes !== false && nome && !noBoss) { if (!(await cuidarVirtPendentes()) && !janelaBoss() && Date.now() - LS.get('t.virtudes.' + nome, 0) > 60 * 60e3) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); } } // v5.8.20
       /* v5.7 PAUSA após morte: fora da caça e do grupo por pausaMorteMin */
       if (nome && LS.get('pausa.' + nome, 0) > Date.now()) { if (cacando()) await sairDaCacaEsperar(); if (emGrupo() && (LS.get('pausaSair.' + nome, true) || !grupoConfiavel())) await sairDoGrupo(); badge(`pausa após morte: volta em ${Math.ceil((LS.get('pausa.' + nome, 0) - Date.now()) / 60e3)} min`); return; }
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
@@ -1265,7 +1311,7 @@
       }
       descansando.avisado = false;
       await cuidarCaca();
-    } catch (e) { log('erro: ' + e.message); }
+    } catch (e) { if (e && e.message === 'pausado') badge('⏸ pausado (clique para retomar)'); else log('erro: ' + e.message); }
     finally { ocupado = false; }
   };
 
@@ -1277,7 +1323,7 @@
       el.id = 'uoauto-badge';
       el.style.cssText = 'position:fixed;left:8px;bottom:64px;z-index:99999;background:rgba(20,10,5,.88);color:#e8c56a;font:11px sans-serif;padding:4px 8px;border:1px solid #8a6a2a;border-radius:4px;max-width:300px;cursor:pointer';
       el.title = 'UO Idle Auto — clique para pausar/retomar';
-      el.onclick = () => timer ? (window.__uoAuto.stop(), el.textContent = '⏸ Auto pausado (clique para retomar)') : window.__uoAuto.start();
+      el.onclick = () => estaPausado() ? window.__uoAuto.retomar() : window.__uoAuto.pausar(); // v5.8.20: pausa gravada, sobrevive a recarga
       document.body.appendChild(el);
     }
     el.textContent = '🤖 ' + msg;
@@ -1285,7 +1331,7 @@
 
   // Vigia: se travar (sem progresso, carregamento preso ou o loop parado), recarrega a página
   TW.interval(() => {
-    if (!cfg.autoRecarregar || !timer) return;
+    if (!cfg.autoRecarregar || !timer || estaPausado()) return;
     const d = LS.get('dono', null); if (d && d.id !== minhaId && Date.now() - d.t < 20e3) return; // aba em espera
     const ultRel = LS.get('ultimoReload', 0); if (Date.now() - ultRel < 10 * 60e3) return;
     const carregando = /Placing .* in the world|Colocando .* no mundo|Reading the map|Lendo o mapa/i.test(document.querySelector('main')?.innerText || '');
@@ -1307,10 +1353,12 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.19', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.20', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
+    pausar() { LS.set('pausado', true); log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
+    retomar() { LS.set('pausado', false); log('retomado pelo usuário'); badge('retomando…'); if (!timer) window.__uoAuto.start(); },
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
     bossAlvo: () => personagemDoBoss()?.nome, xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
