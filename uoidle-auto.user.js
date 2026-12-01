@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.10
+// @version      5.8.11
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -647,10 +647,14 @@
       mortes.push({ hm: m[1], monstro: m[2], xp: det ? det[1] : '', a: det && det[2], d: det && det[3] });
     }
     const vistas = LS.get('mortes.sig.' + nome, null); const agora = Date.now(), cont = {};
+    const kLido = 'mortes.lido.' + nome, ultLido = LS.get(kLido, 0); LS.set(kLido, agora); // v5.8.11: quando o script leu o log deste personagem pela última vez
     for (const mo of mortes) { cont[mo.hm + '|' + mo.monstro] = (cont[mo.hm + '|' + mo.monstro] || 0) + 1; mo.sig = mo.hm + '|' + mo.monstro + '|' + cont[mo.hm + '|' + mo.monstro]; }
     if (!vistas) { LS.set('mortes.sig.' + nome, mortes.map(m => ({ s: m.sig, t: agora }))); return; } // 1ª leitura (mesmo com log vazio): só marca o que já existia
-    const conhecidas = new Set(vistas.map(v => v.s)); const novas = mortes.filter(m => !conhecidas.has(m.sig));
+    const conhecidas = new Set(vistas.map(v => v.s)); let novas = mortes.filter(m => !conhecidas.has(m.sig));
     LS.set('mortes.sig.' + nome, vistas.filter(v => agora - v.t < 24 * 36e5).concat(novas.map(m => ({ s: m.sig, t: agora }))));
+    /* v5.8.11: o log do jogo guarda mortes de horas atrás. Se o script ficou mais de 20 min sem ler este personagem (outro personagem ativo, offline), as mortes 'novas' são do passado: só marca, sem pausa nem bloqueio de família. */
+    if (novas.length && agora - ultLido > 20 * 60e3) { log(`log do jogo: ${novas.length} morte(s) de antes desta sessão (o personagem ficou fora do script): ignoradas, sem pausa`); return; }
+    if (novas.length > 3) { log(`log do jogo: ${novas.length} mortes de uma vez: trato só a mais recente`); novas = novas.slice(-1); }
     for (const mo of novas) processarMorte(nome, mo.monstro, mo.xp, mo.a, mo.d, false);
   };
   const CAMADAS = { 1: 'mão 1', 2: 'mão 2/escudo', 13: 'peito', 4: 'pernas', 6: 'cabeça', 7: 'luvas', 19: 'braços', 10: 'pescoço', 22: 'túnica', 5: 'camisa', 3: 'botas', 17: 'saia/avental', 20: 'capa' };
@@ -1267,7 +1271,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.10', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.11', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
