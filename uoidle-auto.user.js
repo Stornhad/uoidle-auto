@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.15
+// @version      5.8.16
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -296,13 +296,15 @@
     return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
       /* v5.8.6: compra só o que falta para chegar a N horas de consumo (antes dividia TODO o peso livre a cada ida e nunca descontava o estoque: com reagentes mais leves depois do patch de 30/11 o peso nunca enchia e o mago acumulava milhares) */
       const alvo = Math.max(30, Math.ceil(t * (cfg.horasEstoque ?? 4))), falta = alvo - atual;
-      const qtd = Math.min(Math.floor((livre * t / total) / pesoUn), falta); return { k, npc, id, qtd, essencial, atual }; })
+      const porPeso = Math.floor((livre * t / total) / pesoUn), qtd = Math.min(porPeso, falta); if (porPeso < falta && porPeso >= 0 && Date.now() - LS.get('t.logPeso', 0) > 30 * 60e3) { LS.set('t.logPeso', Date.now()); log(`reabastecer: compra limitada pelo peso (livre ${Math.round(livre)} de ${pz.max}); ${k} ${qtd} de ${falta}`); } return { k, npc, id, qtd, essencial, atual }; })
       .filter(x => x.qtd >= 10);
   };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const precisaRepor = (sup, soEssencial) => {
     const tx = taxas();
-    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; return v.pouco || v.qtd < t * 0.5; });
+    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
+      if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
+      return v.pouco || v.qtd < t * 0.5; });
   };
 
   const comprar = async (npc, id, qtd) => {
@@ -406,7 +408,7 @@
       const estavaEmGrupo = emGrupo();
       if (Date.now() - LS.get('t.falhaLoja', 0) < 10 * 60e3) return false; // falhou há pouco: espera
       await sairDaCacaEsperar();
-      log(`reabastecendo (${motivo})`);
+      log(`reabastecendo (${motivo})`); LS.set('t.reab', Date.now());
       let falhou = false;
       for (const it of lista) { const r = await comprar(it.npc, it.id, it.qtd); if (r === 'sem-ouro') break; if (r === false) falhou = true; }
       if (falhou) LS.set('t.falhaLoja', Date.now());
@@ -1287,7 +1289,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.15', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.16', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
