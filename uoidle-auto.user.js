@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.8.5
+// @version      5.8.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -46,6 +46,7 @@
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
+    horasEstoque: 4,        // v5.8.6: reabastecimento compra só até N horas de consumo medido de cada item
     juntarAmigos: true,     // v5.8: caçando sozinho (ou com estranhos), vai para o grupo público de amigo/guilda que caiba no nível
     abaixoMax: 8,           // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
     intervaloTroca: 3,
@@ -282,7 +283,10 @@
     let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
     const usados = Object.entries(tx).filter(([k, t]) => t > 1 && lojaDe(k));
     const total = usados.reduce((a, [, t]) => a + t, 0); if (!total) return [];
-    return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const qtd = Math.floor((livre * t / total) / pesoUn); return { k, npc, id, qtd, essencial, atual: sup[k]?.qtd ?? 0 }; })
+    return usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
+      /* v5.8.6: compra só o que falta para chegar a N horas de consumo (antes dividia TODO o peso livre a cada ida e nunca descontava o estoque: com reagentes mais leves depois do patch de 30/11 o peso nunca enchia e o mago acumulava milhares) */
+      const alvo = Math.max(30, Math.ceil(t * (cfg.horasEstoque ?? 4))), falta = alvo - atual;
+      const qtd = Math.min(Math.floor((livre * t / total) / pesoUn), falta); return { k, npc, id, qtd, essencial, atual }; })
       .filter(x => x.qtd >= 10);
   };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
@@ -1252,7 +1256,7 @@
   let carregandoDesde = null, foraDoJogoDesde = null, membroParadoDesde = null;
 
   window.__uoAuto = {
-    version: '5.8.5', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.8.6', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
