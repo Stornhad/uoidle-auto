@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.0
+// @version      5.9.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -946,7 +946,7 @@
   // CAÇA EM GRUPO PÚBLICO (por nível)
   // =====================================================================
   const pedidos = new Map();
-  let pedidoPendente = null, falhas = 0, ociosoDesde = null;
+  let pedidoPendente = null, falhas = 0, ociosoDesde = null, cidadeDesde = null;
 
   const escolherGrupo = (nivel, soAmigos, amplo) => {
     const cards = qa('.hunt-lfg-card').map(c => {
@@ -1095,10 +1095,16 @@
         if (await abrirGrupoProprio(nivel)) ociosoDesde = null;
         return;
       }
+      /* v5.9.1: líder 'In town' (morreu ou voltou para a cidade sem desfazer o grupo): de desconhecido, sai em 2 min; de amigo/guilda, em 5 */
+      { const ld = liderAtual() || LS.get('ultimoGrupo', {}).lider, naCidade = !!q('.party-slot-card.is-lead .party-onde-cidade');
+        if (naCidade && !souLider()) { cidadeDesde ??= Date.now(); const conhecido = ld && (ehMeu(ld) || ehAmigo(ld) || ehGuilda(ld));
+          if (!conhecido && Date.now() - cidadeDesde > 120e3) { if (ld) { const lr = LS.get('liderRuim', {}); lr[ld] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`líder ${ld || '?'} na cidade há 2 min sem caçar: saindo do grupo (ignorado por 1 h)`); cidadeDesde = null; ociosoDesde = null; await sleep(1000); return; }
+        } else cidadeDesde = null; }
       ociosoDesde ??= Date.now();
       if (Date.now() - ociosoDesde > 300e3) { const ugr = LS.get('ultimoGrupo', {}); if (ugr.lider && !ehMeu(ugr.lider)) { const lr = LS.get('liderRuim', {}); lr[ugr.lider] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`grupo parado há 5 min, saindo${ugr.lider ? ' (' + ugr.lider + ' ignorado por 1 h)' : ''}`); ociosoDesde = null; await sleep(1000); }
       return;
     }
+    cidadeDesde = null; // fora de grupo: zera o relógio do líder na cidade
     if (pedidoPendente && Date.now() - pedidoPendente.t < cfg.esperaPedido * 1000) return;
     if (pedidoPendente) { falhas++; log(`${pedidoPendente.lider} não aceitou (ignorado por 1 h)`); const lr = LS.get('liderRuim', {}); lr[pedidoPendente.lider] = Date.now(); LS.set('liderRuim', lr); pedidoPendente = null; }
     ociosoDesde ??= Date.now();
@@ -1116,6 +1122,9 @@
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
       let g = await escolherGrupoTodas(nivel);
       if (!g) { g = await escolherGrupoTodas(nivel, false, true); if (g) log('busca ampla: nenhum grupo no nível ideal, aceitando um mais fácil antes de caçar sozinho'); } // v5.8.22: caçar sozinho é o último recurso
+      /* v5.9.1: líder sozinho (eu seria o 2º) que rende menos que a minha caçada própria: abro a minha (ex.: Gemini 1/6 a ~13K/h) */
+      if (g && !g.meu && !g.amigo && g.n < 2 && cfg.prioridadeXP !== false) { const own = melhorCaca(nivel);
+        if (own?.xph && !own.piso && own.xph > (g.xph || 0) * 1.2) { log(`grupo de ${g.lider} (${g.n}/${g.lim}, ~${Math.round((g.xph || 0) / 1000)}K XP/h) rende menos que a caçada própria (${own.fam}/${own.dif}, ~${Math.round(own.xph / 1000)}K XP/h): abrindo a própria`); g = null; } }
       if (g) {
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
@@ -1496,7 +1505,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.0', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.1', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
