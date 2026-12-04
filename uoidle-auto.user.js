@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.7
+// @version      5.9.8
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -459,9 +459,12 @@
 
   // Coleta dos workers: vai até cada NPC de ofício e clica em "Collect" se houver estoque
   const temVip = () => !!q('.chrome-vip-selo-vip');
-  const coletarWorkers = async () => {
+  /* v5.9.8: a lista de NPCs (abre sem sair da caçada) mostra "ready to collect" em cada worker cheio: lê só a lista */
+  const abrirListaNpcs = async () => { if (!q('[data-npc]')) { const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); } return !!q('[data-npc]'); };
+  const workersProntos = async () => { if (!(await abrirListaNpcs())) return null; const r = ['mina', 'fazenda', 'couro', 'lenhador'].filter(k => /ready to collect|pronto para coletar|para coletar/i.test(q(`[data-npc="${k}"]`)?.innerText || '')); q('.npcs-gump .gump-frame-close')?.click(); return r; };
+  const coletarWorkers = async (soEstes) => {
     if (!cfg.coletarWorkers || temVip()) return; // com VIP a coleta é automática
-    for (const role of ['mina', 'fazenda', 'couro', 'lenhador']) {
+    for (const role of (soEstes && soEstes.length ? soEstes : ['mina', 'fazenda', 'couro', 'lenhador'])) {
       try {
         if (!q('[data-npc]')) { const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); }
         q('[data-npcs-voltar]')?.click(); await sleep(300);
@@ -1374,6 +1377,13 @@
       if (cfg.resgatarCorreio && Date.now() - LS.get('t.correio', 0) > 30 * 60e3) { LS.set('t.correio', Date.now()); await resgatarCorreio(); }
       if (cfg.diaria && Date.now() - LS.get('t.diaria.' + nome, 0) > 3 * 36e5) { LS.set('t.diaria.' + nome, Date.now()); await resgatarDiaria(); }
       // estoque dos workers enche em 12 h: se passaram 8 h sem coletar e não estou em grupo, vou coletar
+      // v5.9.8: a cada 30 min olha a lista de NPCs; worker pronto -> sai só da caçada (fica no grupo), coleta e volta ao líder
+      if (cfg.coletarWorkers && !temVip() && !janelaBoss() && Date.now() - LS.get('t.workersCheck', 0) > 30 * 60e3) { LS.set('t.workersCheck', Date.now());
+        const prontos = await workersProntos();
+        if (prontos && prontos.length) { const estavaEmGrupo = emGrupo(); log(`workers prontos para coletar: ${prontos.join(', ')}: saindo da caçada (fico no grupo) para coletar`);
+          await sairDaCacaEsperar(); await coletarWorkers(prontos);
+          if (estavaEmGrupo && emGrupo()) { await sleep(800); qa('.party-tp-lider')[0]?.click(); await sleep(1500); btnTxt(/^(Teleport|Teleportar)$/)?.click(); log('voltando ao grupo'); }
+          return; } }
       if (cfg.coletarWorkers && !temVip() && !emGrupo() && Date.now() - LS.get('t.coleta', 0) > 3 * 36e5) { LS.set('t.coleta', Date.now()); await sairDaCacaEsperar(); await coletarWorkers(); return; } // com VIP a coleta é automática (antes isto travava a conta VIP fora de grupo)
       if ((cfg.guildaPrioridade || cfg.focarMissoes) && Date.now() - LS.get('t.guilda.' + nome, 0) > 20 * 60e3 && !(cacando() && emGrupo() && !souLider() && guilda().t)) { LS.set('t.guilda.' + nome, Date.now()); await lerGuilda(); return; }
       // Missão nova da guilda: o líder da guilda troca a caçada; os outros membros seguem o grupo dele
@@ -1557,14 +1567,14 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.7', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.8', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
     pausar() { LS.set('pausado', true); log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
     retomar() { LS.set('pausado', false); try { if (emGrupo() && !souLider() && liderAtual()) { LS.set('grupoUsuario', { lider: liderAtual(), nome: nomePersonagem(), t: Date.now() }); log(`grupo escolhido por você: ${liderAtual()} (mantenho; só saio se acabar, o líder parar ou para o boss)`); } } catch {} ultimoProgresso = Date.now(); ultimoTick = Date.now(); membroParadoDesde = null; ociosoDesde = null; log('retomado pelo usuário'); badge('retomando…'); if (!timer) window.__uoAuto.start(); }, // v5.9: o tempo pausado não conta como '15 min sem caçar'
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
-    dias: () => LSD.get('dias', []), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
+    dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
     _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
