@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.10
+// @version      5.9.11
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -934,6 +934,12 @@
     checarMorte();
     const ok = q('[data-boss-vitoria-ok]'); if (ok) { ok.click(); log('tela de vitória fechada'); await sleep(400); }
     const bau = q('.boss-bau-fechar'); if (bau) { bau.click(); await sleep(300); }
+    /* v5.9.11 (jogo 0.146.11): a janela de morte agora só fecha com OK e mostra em vermelho a peça perdida: registra e fecha (senão ela fica por cima de tudo) */
+    for (const b of qa('button')) { if (!/^OK$/i.test(b.innerText.trim())) continue;
+      const box = b.closest('[class*=gump],[class*=modal],[class*=dialog],[role=dialog]') || b.parentElement; const tx = (box?.innerText || '').replace(/\s+/g, ' ').trim();
+      if (!/morreu|morte|you died|death|died/i.test(tx)) continue;
+      const perdeu = /perdeu|perdida|lost|perdido/i.test(tx); log(`${perdeu ? '⚠ PEÇA PERDIDA NA MORTE: ' : 'janela de morte fechada: '}${tx.slice(0, 240)}`);
+      b.click(); await sleep(400); break; }
 
     for (const b of qa('button')) {
       if (!/^(Accept|Aceitar)$/.test(b.innerText.trim()) || emPausa()) continue;
@@ -1570,7 +1576,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.10', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.11', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
