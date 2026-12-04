@@ -1,0 +1,13 @@
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const mk=(html,ls={})=>{const dom=new JSDOM(`<body>${html}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only'});const w=dom.window;Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});for(const[k,v]of Object.entries(ls))w.localStorage.setItem('uoAuto.'+k,typeof v==='string'?v:JSON.stringify(v));w.console.log=()=>{};w.eval(code);return w;};
+const B={ts:Date.now(),dados:{ARACHNIDS:{card:'giantspider',criaturas:[{nome:'Giant Spider',rec:15,dif:'trivial',xp:35}]},BRIGANDS:{card:'brigand',criaturas:[{nome:'Brigand',rec:20,dif:'trivial',xp:55},{nome:'Executioner',rec:25,dif:'medio',xp:80}]}}};for(let i=0;i<10;i++)B.dados['X'+i]={card:null,criaturas:[]};
+const card=(lider,n,mob,dif)=>`<div class="hunt-lfg-card"><div class="hunt-lfg-card-arte" data-tip="${mob}"></div><div class="hunt-lfg-card-head"><strong>${lider}</strong><span class="hunt-lfg-vagas">${n}/6</span></div><div class="hunt-lfg-regras"><img src="/hunt/dif${dif}.png"></div><button>Ask</button></div>`;
+const P='<div><div class="chrome-portrait-wrap">38</div>\nHahmedHasheed</div>';
+const html=P+card('Death-Knight',4,'Giant Spider',1)+card('Brig',4,'Brigand',7);
+const g=(abertas)=>({tag:'SA2',membros:['HahmedHasheed'],missoes:[{id:'giantspider',feita:!abertas,criaturas:['Giant Spider','Giant Black Widow','Dread Spider']}],t:Date.now()});
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+ let w=mk(html,{bestiario:B,cfg:{penalidadeDif:{}},'guilda.HahmedHasheed':g(true)});let r=await w.__uoAuto._escolherTodas(38);
+ t('missão aberta (SA2: aranha): grupo de aranha do Death (SA) vence o de mais XP: '+(r&&r.lider),r&&r.lider==='Death-Knight'&&r.missao);
+ w=mk(html,{bestiario:B,cfg:{penalidadeDif:{}},'guilda.HahmedHasheed':g(false)});r=await w.__uoAuto._escolherTodas(38);
+ t('missão feita: XP primeiro: '+(r&&r.lider),r&&r.lider==='Brig');
+ console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.6
+// @version      5.9.7
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -148,7 +148,7 @@
         if (!bestM || DIFS.indexOf(dif) > DIFS.indexOf(bestM.dif)) bestM = { fam, card, dif, rec, missao: true };
       }
     }
-    if (bestM && bestM.rec >= nivel - (cfg.abaixoMax ?? 12) && !rendeBaixo(bestM.fam, true)) return bestM; // missão fácil demais para o nível não compensa
+    if (bestM) return bestM; // v5.9.7: missão aberta vem antes do XP, mesmo fácil (a guilda precisa dela para subir de nível)
     let best = null;
     for (const [fam, f] of Object.entries(BESTIARIO)) {
       if (!f.card || rendeBaixo(fam, true) || LS.get('famFraca.' + nomePersonagem(), {})[fam] > Date.now() - 60 * 60e3 ) continue; // rendeu menos da metade da melhor caçada medida (ex.: Troll a 8%/h); v5.8.22: ou abaixo do mínimo na última hora
@@ -583,6 +583,8 @@
     log(`guilda ${tag || '?'}: ${membros.length} membros; missões abertas: ${abertas.join(', ') || 'nenhuma'}`);
   };
   const ehGuilda = nome => !!nome && guilda().membros.some(m => m.toLowerCase() === String(nome).trim().toLowerCase());
+  /* v5.9.7: missão da guilda DO PERSONAGEM (SA, SA2…) ainda aberta hoje = prioridade sobre o XP; todas feitas = XP primeiro */
+  const missoesPendentes = () => cfg.focarMissoes !== false && guilda().missoes.some(m => !m.feita);
   const criaturasMissao = () => cfg.focarMissoes ? guilda().missoes.filter(m => !m.feita).flatMap(m => m.criaturas) : [];
   const ehMissao = monstro => !!monstro && criaturasMissao().some(c => semArtigo(c) === semArtigo(monstro));
 
@@ -1022,7 +1024,7 @@
       .filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
-      && (x.meu || x.usuario || x.rec == null || x.rec >= nivel - (amplo ? 30 : x.n >= 3 ? (cfg.abaixoGrupo ?? 15) : (cfg.abaixoMax ?? 12))) /* v5.9.4: volta o piso de 15 abaixo para grupos 3+ (na v5.9.3 sem piso entrou em Skeleton fácil rec 15 com nível 31); a SAÍDA por fácil demais continua desligada */ // grupo fácil demais rende pouco (só seus personagens são exceção); busca ampla (v5.8.22) aceita até 30 abaixo
+      && (x.meu || x.usuario || (x.missao && missoesPendentes()) || x.rec == null || x.rec >= nivel - (amplo ? 30 : x.n >= 3 ? (cfg.abaixoGrupo ?? 15) : (cfg.abaixoMax ?? 12))) /* v5.9.4: volta o piso de 15 abaixo para grupos 3+ (na v5.9.3 sem piso entrou em Skeleton fácil rec 15 com nível 31); a SAÍDA por fácil demais continua desligada */ // grupo fácil demais rende pouco (só seus personagens são exceção); busca ampla (v5.8.22) aceita até 30 abaixo
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
       && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3)
       && (x.meu || !(LS.get('liderRuim', {})[x.lider] > Date.now() - (x.amigo ? 30 : 60) * 60e3)) // não aceitou / grupo parado: ignora por 1 h (guilda/amigo: 30 min, v5.9.3)
@@ -1053,7 +1055,7 @@
   /* v5.9: meus > guilda/amigos > grupo com 3+ (segurança) > maior XP esperado > missão > mais gente > mais difícil */
   const ordemGrupos = (a, b) => cfg.prioridadeXP === false
     ? (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
-    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || ((b.n >= 3) - (a.n >= 3)) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.3) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.3) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = +30% no XP esperado, não prioridade absoluta
+    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || ((b.n >= 3) - (a.n >= 3)) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.3) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.3) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = +30% no XP esperado, não prioridade absoluta
   /* v5.8.22: a lista de grupos públicos tem páginas (8 por vez). Percorre todas, escolhe o melhor e volta à página dele. */
   const pagBtns = () => [...(q('[data-hunt-lfg-paginas]')?.querySelectorAll('button') || [])];
   const irPrimeiraPagina = async () => { for (let i = 0; i < 20; i++) { const b = pagBtns()[0]; if (!b || b.disabled) return; b.click(); await sleep(250); } };
@@ -1555,7 +1557,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.6', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.7', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
