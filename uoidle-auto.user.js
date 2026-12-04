@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.5
+// @version      5.9.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1008,7 +1008,10 @@
       const amigo = ehAmigo(lider) || daGuilda || meu;
       const missao = ehMissao(monstro) || (!!fam && criaturasMissao().some(cr => familiaDoMonstro(cr) === fam));
       const offline = !!c.querySelector('.hunt-lfg-tag.is-offline'); // v5.8.22: líder em 'offline farm': quem entra volta para a cidade
-      const xph = fam && dif ? xpHora(fam, dif, true) : 0; // v5.9
+      let xph = fam && dif ? xpHora(fam, dif, true) : 0; // v5.9
+      /* v5.9.6: o que o PRÓPRIO personagem mediu com este líder/família nas últimas 24 h vale mais que a estimativa do "?" (Rat inferno do CocozaoDuroEseco: ~78K esperado, ~20%/h medido) */
+      { const nn = nomePersonagem(), hh = LS.get('xp.hist', []).filter(h => h.nome === nn && h.fam === fam && Date.now() - h.ts < 24 * 36e5 && (h.min || 0) >= 10 && (h.grupo || 1) >= 2);
+        const minT = hh.reduce((a, h) => a + h.min, 0); if (fam && minT >= 20) { const porH = hh.reduce((a, h) => a + h.ganho, 0) / minT * 60, ref = cfg.xpRefHora ?? 60; xph *= Math.max(0.2, Math.min(1.5, porH / ref)); } }
       const usuario = (() => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.lider === lider && gu.nome === nomePersonagem() && Date.now() - gu.t < 12 * 36e5; })(); // v5.9.3
       return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario };
     }).filter(x => !soAmigos || x.amigo)
@@ -1098,7 +1101,7 @@
     return true;
   };
   const abrirGrupoProprio = async (nivel) => {
-    if (!melhorCaca(nivel)) { log('sem caçada adequada na tabela'); return false; }
+    if (!melhorCaca(nivel)) { if (Date.now() - LS.get('t.logSemCaca', 0) > 10 * 60e3) { LS.set('t.logSemCaca', Date.now()); log(`sem caçada própria adequada${bestiarioPronto() ? '' : ' (bestiário vazio: tento ler de novo em 5 min)'}`); } return false; }
     if (!(await abrirCaca())) { log('não consegui abrir a janela de caça'); return false; }
     q('.hunt-aba[data-hunt-aba=mobs]')?.click(); await sleep(500);
     if (q('[data-hunt-escolhido]')) { q('[data-passo-trocar="1"]')?.click(); await sleep(500); }
@@ -1180,6 +1183,7 @@
       log('nenhum grupo público adequado ao nível ' + nivel);
     }
     if (await abrirGrupoProprio(nivel)) { falhas = 0; ociosoDesde = null; }
+    else { falhas = 0; } // v5.9.6: sem caçada própria possível (ex.: bestiário vazio), volta a procurar grupo em vez de repetir a falha a cada 5 s
   };
 
   // =====================================================================
@@ -1301,7 +1305,7 @@
           const eu = personagemDoBoss(); if (eu && eu.nome === nomePersonagem()) { /* v5.8.12: sem candidato = não sai da caça */ LS.set('t.saiuPreBoss', Date.now()); log('boss em 20 s: saindo da caça para entrar primeiro'); await sairDaCacaEsperar(); return; } } }
       if (await cuidarBoss()) { ultimoProgresso = Date.now(); return; }
       if (noBoss) { noBoss = false; LS.set('t.bossFim', Date.now()); log('boss terminou'); ociosoDesde = Date.now() - 20e3; await reabastecer('depois do boss'); if (Date.now() - LS.get('t.coleta', 0) > 60 * 60e3) await coletarWorkers(); }
-      if (!bestiarioPronto() && Date.now() - ultimaLeitura > 30 * 60e3) { ultimaLeitura = Date.now(); await lerBestiario(); return; }
+      if (!bestiarioPronto() && Date.now() - ultimaLeitura > 5 * 60e3) { ultimaLeitura = Date.now(); await lerBestiario(); return; } // v5.9.6: era 30 min (a VIP ficou 20 min parada em 04/12)
       const nome = nomePersonagem(); if (nome) { LS.set('ativo', nome); registrarSessao(nome); }
       { const nvAtual = nivelPersonagem(); if (nome && nvAtual) { const cs = LS.get('chars', []), c = cs.find(x => x.nome === nome); if (c && c.nivel !== nvAtual) { c.nivel = nvAtual; LS.set('chars', cs); } } } // v5.8: o ranking do boss usa o nível de agora, não o da última tela de personagens
       try { registrarXP(); const falta = autochecar(); if (falta) badge(`⚠ jogo mudou? faltando: ${falta.join(', ')}`); } catch (e) { /* medição nunca derruba o loop */ }
@@ -1551,7 +1555,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.5', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.6', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },

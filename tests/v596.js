@@ -1,0 +1,12 @@
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const mk=(html,ls={})=>{const dom=new JSDOM(`<body>${html}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only'});const w=dom.window;Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});for(const[k,v]of Object.entries(ls))w.localStorage.setItem('uoAuto.'+k,typeof v==='string'?v:JSON.stringify(v));w.console.log=()=>{};w.eval(code);return w;};
+const B={ts:Date.now(),dados:{RATS:{card:'rat',criaturas:[{nome:'Rat',rec:1,dif:'trivial',xp:10},{nome:'Alligator',rec:35,dif:'inferno',xp:400}]},BRIGANDS:{card:'brigand',criaturas:[{nome:'Brigand',rec:20,dif:'trivial',xp:55},{nome:'Executioner',rec:25,dif:'medio',xp:80}]}}};for(let i=0;i<10;i++)B.dados['X'+i]={card:null,criaturas:[]};
+const card=(lider,n,mob,dif)=>`<div class="hunt-lfg-card"><div class="hunt-lfg-card-arte" data-tip="${mob}"></div><div class="hunt-lfg-card-head"><strong>${lider}</strong><span class="hunt-lfg-vagas">${n}/6</span></div><div class="hunt-lfg-regras"><img src="/hunt/dif${dif}.png"></div><button>Ask</button></div>`;
+const P='<div><div class="chrome-portrait-wrap">32</div>\nHahmedHasheed</div>';
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+ const html=P+card('Cocozao',4,'Rat',7)+card('Brig',4,'Brigand',3);
+ let w=mk(html,{bestiario:B,cfg:{penalidadeDif:{}}});let g=await w.__uoAuto._escolherTodas(32);const sem=g&&g.lider;
+ const hist=[{nome:'HahmedHasheed',fam:'RATS',grupo:5,min:54,ganho:9,ts:Date.now()-3600e3}];
+ w=mk(html,{bestiario:B,cfg:{penalidadeDif:{}},'xp.hist':hist});g=await w.__uoAuto._escolherTodas(32);
+ t('sem histórico Rat inferno vence: '+sem, sem==='Cocozao'); t('com medição própria ruim, Brigand vence: '+(g&&g.lider), g&&g.lider==='Brig');
+ console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
