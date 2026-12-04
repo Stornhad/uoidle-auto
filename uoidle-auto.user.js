@@ -424,13 +424,13 @@
   const valeReparar = txt => { const ps = [...String(txt).matchAll(/(\d+)\s*\/\s*(\d+)\s*→/g)].map(m => +m[1] / +m[2]).filter(r => r >= 0 && r <= 1.01); if (!ps.length) return null; const media = ps.reduce((a, r) => a + r, 0) / ps.length, min = Math.min(...ps); return { vale: media <= (cfg.reparoMedia ?? 0.35) || min <= (cfg.reparoMin ?? 0.15), media, min, n: ps.length }; };
   /* v5.9.3: a tela de reparo mostra só ícones (data-loja-item='reparar…'); a durabilidade está no tooltip de cada um ('durability 267 / 300') */
   const lerReparoTooltips = async () => { const ps = []; let anterior = '';
-    const sumir = async () => { for (const el of qa('.item-tooltip-anchor, [data-loja-item], .paperdoll-slot')) for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) el.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, { bubbles: true })); for (let i = 0; i < 8 && q('.item-tooltip'); i++) await sleep(80); };
+    const sumir = async () => { for (const el of qa('.item-tooltip-anchor, [data-loja-item], .paperdoll-slot')) for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) el.dispatchEvent(new (ev.startsWith('pointer') ? (window.PointerEvent || MouseEvent) : MouseEvent)(ev, { bubbles: true })); for (let i = 0; i < 8 && q('.item-tooltip'); i++) await sleep(80); };
     await sumir(); // v5.9.10: um tooltip velho (do arco lido no equipamento) foi lido como se fosse das 3 peças do Tailor e consertou peças a 99%
     for (const b of qa('.city-shop-gump [data-loja-item^=reparar]')) { const rc = b.getBoundingClientRect(), o = { bubbles: true, clientX: rc.x + rc.width / 2, clientY: rc.y + rc.height / 2 };
-      for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) b.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
+      for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) b.dispatchEvent(new (ev.startsWith('pointer') ? (window.PointerEvent || MouseEvent) : MouseEvent)(ev, o));
       let t = ''; for (let i = 0; i < 8 && (!t || t === anterior); i++) { await sleep(120); t = q('.item-tooltip')?.innerText || ''; }
       if (t && t === anterior) { t = ''; } else anterior = t; // mesmo texto do item anterior = tooltip velho: não conta
-      for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) b.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
+      for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) b.dispatchEvent(new (ev.startsWith('pointer') ? (window.PointerEvent || MouseEvent) : MouseEvent)(ev, o));
       const m = t.match(/durab\w*\s*(\d+)\s*\/\s*(\d+)/i); if (m && +m[2] > 0) ps.push(+m[1] / +m[2]); await sleep(60); }
     if (!ps.length) return null; const media = ps.reduce((a, b) => a + b, 0) / ps.length, min = Math.min(...ps);
     return { vale: media <= (cfg.reparoMedia ?? 0.35) || min <= (cfg.reparoMin ?? 0.15), media, min, n: ps.length }; };
@@ -801,10 +801,10 @@
       /* v5.8.5: tooltip que não abre NÃO significa slot vazio. Tenta até 3 vezes (espera maior); se continuar sem tooltip, marca a peça como ilegível ('?') e ela conta como PRESENTE. Só slot sem arte é vazio de verdade. */
       let txt = '';
       for (let tent = 0; tent < 3 && !txt; tent++) {
-        for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) alvo.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
+        for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) alvo.dispatchEvent(new (ev.startsWith('pointer') ? (window.PointerEvent || MouseEvent) : MouseEvent)(ev, o));
         await sleep(350 + tent * 400);
         txt = vis(q('.item-tooltip')) ? q('.item-tooltip').innerText : '';
-        for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) alvo.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
+        for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) alvo.dispatchEvent(new (ev.startsWith('pointer') ? (window.PointerEvent || MouseEvent) : MouseEvent)(ev, o));
         if (!txt) await sleep(150);
       }
       if (!txt) { out.push({ camada, nome: '?', ilegivel: true }); continue; }
