@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.11
+// @version      5.9.12
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1291,12 +1291,16 @@
     if (topo && esc && topo.nome !== esc.nome && LS.get('bossSkipMsg', '') !== topo.nome + '>' + esc.nome && Date.now() - LS.get('t.bossSkip', 0) > 10 * 60e3) { LS.set('t.bossSkip', Date.now()); LS.set('bossSkipMsg', topo.nome + '>' + esc.nome); log(`boss: ${topo.nome} (nível ${topo.nivel}) fora do boss por ${semEnergia(topo) ? 'energia zerada' : parado(topo) ? 'parado por perda de XP' : semEq(topo) ? 'falta de equipamento' : 'regra'}; vai ${esc.nome}`); }
     return esc;
   };
+  /* v5.9.12: janelas que o script abriu neste ciclo (NPCs, loja, coleta, equipamento, mochila, virtudes, guilda) são fechadas no fim; as que já estavam abertas ficam */
+  const JANELAS_DO_SCRIPT = /npcs-gump|city-shop-gump|mina-gump|couro-gump|fazenda|lenhador|equipamento-gump|inventory-gump|virtude|guild|guilda|missao|bestiario|wiki/i;
+  let janelasAntes = new Set();
+  const fecharJanelasDoScript = antes => { for (const g of document.querySelectorAll('.gump-frame')) { if (antes.has(g) || !JANELAS_DO_SCRIPT.test(g.className) || /party|chat|hud|hunt-gump|changelog/.test(g.className)) continue; g.querySelector('.gump-frame-close')?.click(); } };
   const tick = async () => {
     ultimoTick = Date.now();
     if (estaPausado()) { badge('⏸ pausado (clique para retomar)'); return; } // v5.8.20
     /* v5.8.15: um passo que espera algo da tela que nunca aparece prendia o ciclo para sempre (o jogo seguia caçando, o script parava: virtudes, troca, reparo). Preso há mais de 5 min: registra o último passo e recarrega a página (o mesmo recurso do vigia de 15 min). Não libera o ciclo sem recarregar, para não rodar dois ao mesmo tempo. */
     if (ocupado) { if (Date.now() - ocupadoDesde > 5 * 60e3 && Date.now() - LS.get('ultimoReload', 0) > 5 * 60e3) { log(`ciclo travado há ${Math.round((Date.now() - ocupadoDesde) / 60e3)} min (último registro antes: ${String(logAntes).slice(0, 120)}): recarregando`); LS.set('ultimoReload', Date.now()); location.reload(); } return; }
-    ocupado = true; ocupadoDesde = Date.now(); logAntes = logs[logs.length - 1] || '';
+    ocupado = true; ocupadoDesde = Date.now(); logAntes = logs[logs.length - 1] || ''; janelasAntes = new Set(document.querySelectorAll('.gump-frame'));
     try {
       // só a aba dona da conta reconecta e entra com personagem (duas abas entrando derrubam uma à outra — código 1005)
       if (!souDono()) { badge('outra aba já controla esta conta — esta está em espera (feche-a se não for usar)'); return; }
@@ -1521,7 +1525,7 @@
       descansando.avisado = false;
       await cuidarCaca();
     } catch (e) { if (e && e.message === 'pausado') badge('⏸ pausado (clique para retomar)'); else log('erro: ' + e.message); }
-    finally { ocupado = false; }
+    finally { ocupado = false; try { fecharJanelasDoScript(janelasAntes); } catch {} }
   };
 
   let el = null, rapido = null;
@@ -1576,7 +1580,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.11', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.12', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
