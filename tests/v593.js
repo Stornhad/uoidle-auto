@@ -1,0 +1,16 @@
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const mk=(html,ls={})=>{const dom=new JSDOM(`<body>${html}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',pretendToBeVisual:true});const w=dom.window;Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});for(const[k,v]of Object.entries(ls))w.localStorage.setItem('uoAuto.'+k,typeof v==='string'?v:JSON.stringify(v));w.console.log=()=>{};w.eval(code);return w;};
+const B={ts:Date.now(),dados:{BRIGANDS:{card:'brigand',criaturas:[{nome:'Brigand',rec:20,dif:'trivial',xp:55},{nome:'Executioner',rec:25,dif:'medio',xp:80}]},TERATHANS:{card:'terathandrone',criaturas:[{nome:'Terathan Drone',rec:50,dif:'trivial',xp:94}]},RATS:{card:'rat',criaturas:[{nome:'Rat',rec:1,dif:'trivial',xp:10}]}}};for(let i=0;i<10;i++)B.dados['X'+i]={card:null,criaturas:[]};
+const card=(lider,n,mob,dif='Easy')=>`<div class="hunt-lfg-card"><div class="hunt-lfg-card-arte" data-tip="${mob}"></div><div class="hunt-lfg-card-head"><strong>${lider}</strong><span class="hunt-lfg-vagas">${n}/6</span></div><div class="hunt-lfg-regras">${dif}</div><button>Ask</button></div>`;
+const P='<div><div class="chrome-portrait-wrap">31</div>\nHahmedHasheed</div>';
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+ let w=mk(P+card('CapOeira',5,'Brigand','Trivial')+card('Rato',3,'Rat','Trivial')+card('Esq',4,'Skeleton','Trivial'),{bestiario:B});
+ let g=await w.__uoAuto._escolherTodas(31);t('Brigand fácil 5/6 (rec 20, nível 31) é aceito: '+(g&&g.lider),g&&g.lider==='CapOeira');
+ w=mk(P+card('Estranho',4,'Brigand','Trivial')+card('Guilda',4,'Rat','Trivial'),{bestiario:B,cfg:{amigos:['Guilda'],amigosSemLimite:true}});
+ g=await w.__uoAuto._escolherTodas(31);t('guilda de Rat perde para estranho de Brigand (XP): '+(g&&g.lider),g&&g.lider==='Estranho');
+ w=mk(P+card('Yuri KC',4,'Rat','Trivial')+card('Estranho',4,'Terathan Drone','Trivial'),{bestiario:B,grupoUsuario:{lider:'Yuri KC',nome:'HahmedHasheed',t:Date.now()}});
+ g=await w.__uoAuto._escolherTodas(31);t('grupo escolhido pelo usuário volta primeiro: '+(g&&g.lider),g&&g.lider==='Yuri KC');
+ t('amigos padrão incluem Yuri KC',w.__uoAuto.cfg.amigos.includes('Yuri KC'));
+ w=mk(P,{cfg:{xpMinimoHora:30}});t('migração 30 -> 15',w.__uoAuto.cfg.xpMinimoHora===15);
+ w=mk(P,{cfg:{xpMinimoHora:0}});t('0 (desligado) é mantido',w.__uoAuto.cfg.xpMinimoHora===0);
+ console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();

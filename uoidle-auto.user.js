@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.4
+// @version      5.9.5
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -70,13 +70,13 @@
   if (cfg.liderGuilda === 'Stornhad') cfg.liderGuilda = ['Stornhad', 'Elentari']; // migração v5.0.16
   if (!cfg.mig514) { cfg.mig514 = true; cfg.tentativasAntesDeAbrir = 1; if ((cfg.abaixoMax ?? 12) === 12) cfg.abaixoMax = 8; if (Array.isArray(cfg.meus) && !cfg.meus.includes('MagoMerDin')) cfg.meus.splice(3, 0, 'MagoMerDin'); } // migração v5.1.4
   const ehAmigo = nome => cfg.amigos.some(a => a.toLowerCase() === String(nome || '').trim().toLowerCase());
-  const save = () => localStorage.setItem(KEY, JSON.stringify(cfg));
-  if (!cfg.mig592) { cfg.mig592 = true; if ((cfg.xpMinimoHora ?? 15) === 15) cfg.xpMinimoHora = 30; localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.9.2: Elentari ficou 2 h a 25%/h sozinha
-  if (!cfg.mig593) { cfg.mig593 = true; if (cfg.xpMinimoHora === 30) cfg.xpMinimoHora = 15; for (const n of ['Yuri KC', 'Juggernaut', 'MagoMerDin']) if (Array.isArray(cfg.amigos) && !cfg.amigos.includes(n)) cfg.amigos.push(n); if (Array.isArray(cfg.meus) && !cfg.meus.includes('Juggernaut')) cfg.meus.push('Juggernaut'); localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.9.3
-  if (!cfg.mig5822) { cfg.mig5822 = true; cfg.durMinima = 0.15; localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.22: reparo só no fim da peça
-  if (!cfg.mig5817) { cfg.mig5817 = true; cfg.pausaMorteMin = 2; localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.17
-  if (!cfg.mig5815) { cfg.mig5815 = true; localStorage.setItem(KEY, JSON.stringify(cfg)); try { const k = 'uoAuto.ajusteMorte', am = JSON.parse(localStorage.getItem(k) || '{}'); for (const n of Object.keys(am)) if ((am[n]?.v ?? 0) >= 30) delete am[n]; localStorage.setItem(k, JSON.stringify(am)); } catch {} } // v5.8.15: folga +30 = mortes antigas relidas de uma vez (bug corrigido na v5.8.11)
-  if (!cfg.mig5810) { cfg.mig5810 = true; cfg.margemSolo = Math.min(cfg.margemSolo ?? 0, -3); localStorage.setItem(KEY, JSON.stringify(cfg)); } // v5.8.10: config antiga salva sobrescreve o padrão novo, então migra
+  const save = () => salvarCfg();
+  if (!cfg.mig592) { cfg.mig592 = true; if ((cfg.xpMinimoHora ?? 15) === 15) cfg.xpMinimoHora = 30; salvarCfg(); } // v5.9.2: Elentari ficou 2 h a 25%/h sozinha
+  if (!cfg.mig593) { cfg.mig593 = true; if (cfg.xpMinimoHora === 30) cfg.xpMinimoHora = 15; for (const n of ['Yuri KC', 'Juggernaut', 'MagoMerDin']) if (Array.isArray(cfg.amigos) && !cfg.amigos.includes(n)) cfg.amigos.push(n); if (Array.isArray(cfg.meus) && !cfg.meus.includes('Juggernaut')) cfg.meus.push('Juggernaut'); salvarCfg(); } // v5.9.3
+  if (!cfg.mig5822) { cfg.mig5822 = true; cfg.durMinima = 0.15; salvarCfg(); } // v5.8.22: reparo só no fim da peça
+  if (!cfg.mig5817) { cfg.mig5817 = true; cfg.pausaMorteMin = 2; salvarCfg(); } // v5.8.17
+  if (!cfg.mig5815) { cfg.mig5815 = true; salvarCfg(); try { const k = 'uoAuto.ajusteMorte', am = JSON.parse(localStorage.getItem(k) || '{}'); for (const n of Object.keys(am)) if ((am[n]?.v ?? 0) >= 30) delete am[n]; localStorage.setItem(k, JSON.stringify(am)); } catch {} } // v5.8.15: folga +30 = mortes antigas relidas de uma vez (bug corrigido na v5.8.11)
+  if (!cfg.mig5810) { cfg.mig5810 = true; cfg.margemSolo = Math.min(cfg.margemSolo ?? 0, -3); salvarCfg(); } // v5.8.10: config antiga salva sobrescreve o padrão novo, então migra
 
   // =====================================================================
   // TABELA DO BESTIÁRIO (wiki do jogo) — família -> criaturas
@@ -209,7 +209,7 @@
   const log = m => {
     const d = new Date(); const s = d.toLocaleDateString('pt-BR').slice(0, 5) + ' ' + d.toLocaleTimeString('pt-BR') + ' ' + m;
     logs.push(s); while (logs.length > 1500) logs.shift(); diaEvento(m); // v5.9: 1500 linhas (eram 400: o loop de virtudes apagou a manhã)
-    try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); } catch {}
+    try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); } catch { podarArmazenamento(); logs.splice(0, Math.max(0, logs.length - 400)); try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); } catch {} } // v5.9.5
     console.log('[uoAuto] ' + s); badge(m);
   };
 
@@ -260,7 +260,11 @@
   // Caçando/em grupo sem depender de a janela estar aberta
   const cacando = () => !!q('.hunt-stop') || !!document.querySelector('[data-hunt-ativo="true"]');
   // número de membros: lê o selo do menu (funciona com o menu fechado) ou a janela do grupo
+  /* v5.9.5: membros lidos do DOM sem exigir a janela visível (recolhida/fechada dava 'grupo de 1' e fazia o script se achar líder dentro do grupo de outro) */
+  const cardsGrupo = () => [...document.querySelectorAll('.party-slot-card')].filter(c => !/^\s*(locked|bloqueado)\s*$/i.test(c.textContent || '') && c.querySelector('strong'));
+  const nomeCard = c => (c.querySelector('strong')?.textContent || '').replace(/★/g, '').trim();
   const tamanhoGrupo = () => {
+    { const cs = cardsGrupo(); if (cs.length) return cs.length; }
     for (const b of document.querySelectorAll('button.chrome-icon')) { const m = (b.textContent || '').replace(/\s+/g, ' ').trim().match(/^(\d+)\s*(Party|Grupo)$/); if (m) return +m[1]; }
     const m2 = (q('.party-sair')?.closest('.gump-frame')?.innerText || '').match(/(\d+)\s*\/\s*\d+/); return m2 ? +m2[1] : 0;
   };
@@ -284,7 +288,22 @@
   const energiaZerada = () => { const e = q('.chrome-id-energia-tempo'); if (!e) return false; const t = e.innerText.trim(); return /^0\s*(min|h)?$/i.test(t) || /^0\s*h\s*0\s*min$/i.test(t) || /sem energia|no energy|out of energy/i.test(t); };
   const energiaMin = () => { const t = q('.chrome-id-energia-tempo')?.innerText || ''; const h = +(t.match(/(\d+)\s*h/) || [0, 0])[1]; const m = +(t.match(/(\d+)\s*min/) || [0, 0])[1]; return t ? h * 60 + m : null; };
   const nomePersonagem = () => (q('.chrome-portrait-wrap')?.parentElement?.innerText.split('\n')[1] || '').trim();
-  const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('uoAuto.' + k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem('uoAuto.' + k, JSON.stringify(v)) };
+  /* v5.9.5: gravação protegida. Com o armazenamento do navegador cheio (~5 MB, dividido com o jogo), cada gravação dava erro e derrubava o ciclo (virtudes, pausa, boss).
+     Agora: poda o que é histórico (log, diários antigos, XP, mortes vistas) e tenta de novo; se ainda falhar, avisa no selo e segue sem derrubar nada. */
+  function podarArmazenamento() { try {
+      const lg = JSON.parse(localStorage.getItem('uoAuto.log') || '[]'); if (lg.length > 400) localStorage.setItem('uoAuto.log', JSON.stringify(lg.slice(-400)));
+      const ds = JSON.parse(localStorage.getItem('uoAuto.dias') || '[]'); while (ds.length > 5) localStorage.removeItem('uoAuto.dia.' + ds.shift()); localStorage.setItem('uoAuto.dias', JSON.stringify(ds));
+      const xh = JSON.parse(localStorage.getItem('uoAuto.xp.hist') || '[]'); if (xh.length > 150) localStorage.setItem('uoAuto.xp.hist', JSON.stringify(xh.slice(-150)));
+      for (const k of Object.keys(localStorage)) if (/^uoAuto\.(mortes\.sig|perdas|mortes\.hist)\./.test(k)) localStorage.removeItem(k);
+    } catch {} }
+  // v5.9.5: configuração gravada sem derrubar a inicialização quando o armazenamento está cheio
+  function salvarCfg() { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { podarArmazenamento(); try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch {} } }
+  let avisoCheio = 0;
+  const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('uoAuto.' + k)) ?? d; } catch { return d; } },
+    set: (k, v) => { const val = JSON.stringify(v); try { localStorage.setItem('uoAuto.' + k, val); return true; } catch {
+      podarArmazenamento(); try { localStorage.setItem('uoAuto.' + k, val); return true; } catch {
+        if (Date.now() - avisoCheio > 10 * 60e3) { avisoCheio = Date.now(); try { console.warn('[uoAuto] armazenamento do navegador cheio: não gravei ' + k); badge('⚠ armazenamento do navegador cheio (veja __uoAuto.espaco())'); } catch {} }
+        return false; } } } };
 
   // =====================================================================
   // SUPRIMENTOS E REABASTECIMENTO
@@ -569,6 +588,7 @@
 
   // Sou o líder do grupo? (na janela do grupo o líder tem ★ logo depois do nome)
   const souLider = () => {
+    { const cs = cardsGrupo(), eu = nomePersonagem(); if (cs.length && eu) { const c = cs.find(x => nomeCard(x) === eu); if (c) return c.classList.contains('is-lead') || /★/.test(c.querySelector('strong')?.textContent || ''); } } // v5.9.5
     const t = (q('.party-sair')?.closest('.gump-frame')?.innerText || '').split('\n').map(x => x.trim());
     if (!t.length || t.length < 3) return tamanhoGrupo() <= 1; // janela fechada: só sei se estou sozinho
     const i = t.indexOf(nomePersonagem()); return i >= 0 && t[i + 1] === '★';
@@ -582,8 +602,8 @@
 
   const ehMeu = n => (cfg.meus || []).some(a => a.toLowerCase() === String(n || '').trim().toLowerCase());
   const rankMeu = n => { const i = (cfg.meus || []).findIndex(a => a.toLowerCase() === String(n || '').trim().toLowerCase()); return i < 0 ? 99 : i; };
-  const temMeuNoGrupo = () => { const p = q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
-  const temAmigoNoGrupo = () => { const p = q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
+  const temMeuNoGrupo = () => { const p = cardsGrupo().map(nomeCard).join('\n') || q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
+  const temAmigoNoGrupo = () => { const p = cardsGrupo().map(nomeCard).join('\n') || q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
 
   // =====================================================================
   // TROCA DE PERSONAGEM (energia zerada)
@@ -660,7 +680,7 @@
     for (const f of Object.values(dados)) f.card = f.criaturas.filter(c => c.papel === 'comum').map(c => slug(c.nome))[0] || null;
     q('.livro')?.closest('.gump-frame')?.querySelector('.gump-frame-close')?.click();
     if (Object.keys(dados).length < 10) { log('bestiário incompleto, tento de novo depois'); return false; }
-    BESTIARIO = dados; localStorage.setItem(BKEY, JSON.stringify({ ts: Date.now(), dados }));
+    BESTIARIO = dados; try { localStorage.setItem(BKEY, JSON.stringify({ ts: Date.now(), dados })); } catch { podarArmazenamento(); try { localStorage.setItem(BKEY, JSON.stringify({ ts: Date.now(), dados })); } catch {} }
     log(`bestiário lido: ${Object.keys(dados).length} famílias`);
     return true;
   };
@@ -703,7 +723,7 @@
   // Morte: o jogo avisa a perda de XP de classe. Cada morte deixa o script mais conservador.
   const mortesVistas = new WeakSet();
   /* v5.8.17: trava por repetição em vez de punir a primeira morte. Pausa curta (pausaMorteMin, 2 min) só para reativar Compassion/Spirituality e conferir equipamento; em grupo da guilda/amigo/meu, fica no grupo. 3 mortes no grupo do mesmo líder em 1 h: sai e ignora o líder por 6 h. 3 mortes em 30 min: pausa de 15 min. Família de monstro só é evitada depois de 3 mortes nela em 12 h. */
-  const liderAtual = () => { const c = qa('.party-slot-card strong.friends-nome').map(e => e.innerText.trim()).find(x => x.includes('★')); return c ? c.replace(/★/g, '').trim() : (LS.get('ultimoGrupo', {}).lider || null); };
+  const liderAtual = () => { { const l = cardsGrupo().find(x => x.classList.contains('is-lead') || /★/.test(x.querySelector('strong')?.textContent || '')); if (l) return nomeCard(l); } const c = qa('.party-slot-card strong.friends-nome').map(e => e.innerText.trim()).find(x => x.includes('★')); return c ? c.replace(/★/g, '').trim() : (LS.get('ultimoGrupo', {}).lider || null); };
   /* v5.9.3: grupo escolhido pelo usuário (ele estava no grupo quando retomou o script): sem pausa de morte, sem rendimento baixo; volta a ele depois do boss */
   const grupoDoUsuario = () => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.nome === nomePersonagem() && emGrupo() && liderAtual() === gu.lider && Date.now() - gu.t < 12 * 36e5; };
   const grupoConfiavel = () => { const l = liderAtual(); return !!l && (ehMeu(l) || ehAmigo(l) || ehGuilda(l)) && !(LS.get('liderRuim', {})[l] > Date.now() - 60 * 60e3); };
@@ -1531,14 +1551,14 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.4', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.5', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
     pausar() { LS.set('pausado', true); log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
     retomar() { LS.set('pausado', false); try { if (emGrupo() && !souLider() && liderAtual()) { LS.set('grupoUsuario', { lider: liderAtual(), nome: nomePersonagem(), t: Date.now() }); log(`grupo escolhido por você: ${liderAtual()} (mantenho; só saio se acabar, o líder parar ou para o boss)`); } } catch {} ultimoProgresso = Date.now(); ultimoTick = Date.now(); membroParadoDesde = null; ociosoDesde = null; log('retomado pelo usuário'); badge('retomando…'); if (!timer) window.__uoAuto.start(); }, // v5.9: o tempo pausado não conta como '15 min sem caçar'
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
-    dias: () => LSD.get('dias', []), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
+    dias: () => LSD.get('dias', []), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
     _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,

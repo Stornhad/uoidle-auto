@@ -1,0 +1,9 @@
+{
+  "name": "uoidle-auto",
+  "private": true,
+  "scripts": {
+    "lint": "eslint --no-eslintrc --env browser,es2022 --parser-options=ecmaVersion:2022 --rule no-undef:error --global GM_info,unsafeWindow uoidle-auto.user.js",
+    "test": "for f in tests/*.js; do echo \"== $f\"; node \"$f\" | grep -E 'ok,' | grep -q ' 0 falhas' || exit 1; done"
+  },
+  "devDependencies": { "eslint": "^8.57.0", "jsdom": "^24.0.0" }
+}
