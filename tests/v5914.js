@@ -1,0 +1,14 @@
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const B={ts:Date.now(),dados:{RATMEN:{card:'ratman',criaturas:[{nome:'Ratman',rec:15,dif:'trivial',xp:39},{nome:'Ratman Archer',rec:20,dif:'medio',xp:50}]},TERATHANS:{card:'terathandrone',criaturas:[{nome:'Terathan Drone',rec:50,dif:'trivial',xp:94}]},BRIGANDS:{card:'brigand',criaturas:[{nome:'Brigand',rec:20,dif:'trivial',xp:55},{nome:'Executioner',rec:25,dif:'medio',xp:80}]}}};for(let i=0;i<10;i++)B.dados['X'+i]={card:null,criaturas:[]};
+const card=(lider,n,mob,dif)=>`<div class="hunt-lfg-card"><div class="hunt-lfg-card-arte" data-tip="${mob}"></div><div class="hunt-lfg-card-head"><strong>${lider}</strong><span class="hunt-lfg-vagas">${n}/6</span></div><div class="hunt-lfg-regras"><img src="/hunt/dif${dif}.png"></div><button>Ask to join</button></div>`;
+const grupos={ratman:[card('Rato1',4,'Ratman',3)],brigand:[card('Brig1',4,'Brigand',3),card('Brig2',3,'Brigand',1)],terathandrone:[card('Tera',4,'Terathan Drone',1)]};
+const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">30</div>\nHahmedHasheed</div><div class="gump-frame hunt-gump"><div id="lista"></div></div></body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only'});
+const w=dom.window;Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});
+const lista=w.document.getElementById('lista'); const topo=()=>{lista.innerHTML='<div class="hunt-lfg-cards hunt-lfg-criaturas">'+Object.keys(grupos).map(k=>`<button class="hunt-lfg-criatura" data-lfg-criatura="${k}"><strong>${k}</strong><span>${grupos[k].length} groups</span></button>`).join('')+'</div>';}; topo();
+w.document.addEventListener('click',e=>{const c=e.target.closest('[data-lfg-criatura]'); if(c){lista.innerHTML='<button data-hunt-lfg-voltar="true">‹ Creatures</button>'+grupos[c.dataset.lfgCriatura].join('');} if(e.target.closest('[data-hunt-lfg-voltar]')) topo();},true);
+w.localStorage.setItem('uoAuto.bestiario',JSON.stringify(B));w.localStorage.setItem('uoAuto.cfg',JSON.stringify({penalidadeDif:{}}));w.console.log=()=>{};w.eval(code);
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+ const g=await w.__uoAuto._escolherTodas(30);
+ t('lista por criatura: percorre todas e escolhe Brigand médio (maior XP no nível): '+(g&&g.lider), g&&g.lider==='Brig1');
+ t('volta na criatura do vencedor e acha o botão', !!(g&&g.botao&&g.botao.closest('.hunt-lfg-card')));
+ console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();

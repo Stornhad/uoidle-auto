@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.13
+// @version      5.9.14
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1080,12 +1080,41 @@
   const proximaPagina = async () => { const bs = pagBtns(), b = bs[bs.length - 1]; if (!b || b.disabled || bs.length < 2) return false; b.click(); await sleep(350); return true; };
   const acharCard = async lider => {
     const achar = () => qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === lider);
-    if (achar() || !q('[data-hunt-lfg-paginas]')) return achar() || null;
+    if (achar()) return achar();
+    if (q('[data-hunt-lfg-voltar]') || q('.hunt-lfg-criatura')) { // v5.9.14: lista por criatura: procura em cada uma
+      await voltarCriaturas(); for (const cr of qa('.hunt-lfg-criatura[data-lfg-criatura]').map(b => b.dataset.lfgCriatura)) {
+        q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`)?.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150);
+        const c = achar(); if (c) return c; await voltarCriaturas(); }
+      return null; }
+    if (!q('[data-hunt-lfg-paginas]')) return null;
     await irPrimeiraPagina();
     for (let pg = 0; pg < 15; pg++) { const c = achar(); if (c) return c; if (!(await proximaPagina())) break; }
     return null;
   };
+  /* v5.9.14 (jogo 04/12 16h): a lista pública agora é por criatura (.hunt-lfg-criatura[data-lfg-criatura] -> cards; '‹ Creatures' volta).
+     Percorre cada criatura, guarda o melhor grupo de cada uma, ordena tudo e volta na criatura do vencedor para clicar. Sem a lista por criatura: layout antigo. */
+  const voltarCriaturas = async () => { const b = q('[data-hunt-lfg-voltar]'); if (b) { b.click(); await sleep(500); } };
+  /* v5.9.14: todos os cards públicos (todas as criaturas): { lider, vagas, temBotao } */
+  const todosOsCards = async () => { const ler = () => qa('.hunt-lfg-card').map(c => ({ lider: c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim(), vagas: (c.querySelector('.hunt-lfg-vagas')?.innerText || '0/6').split('/').map(Number), temBotao: [...c.querySelectorAll('button')].some(b => !b.disabled) }));
+    await voltarCriaturas(); const crs = qa('.hunt-lfg-criatura[data-lfg-criatura]').map(b => b.dataset.lfgCriatura); if (!crs.length) return ler();
+    const out = []; for (const cr of crs) { q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`)?.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150); out.push(...ler()); await voltarCriaturas(); } return out; };
   const escolherGrupoTodas = async (nivel, soAmigos, amplo) => {
+    await voltarCriaturas();
+    const crs = qa('.hunt-lfg-criatura[data-lfg-criatura]').map(b => b.dataset.lfgCriatura);
+    if (!crs.length) return escolherGrupoPaginas(nivel, soAmigos, amplo);
+    const cands = [];
+    for (const cr of crs) {
+      const b = q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`); if (!b) continue;
+      b.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150);
+      const a = await escolherGrupoPaginas(nivel, soAmigos, amplo); if (a) cands.push({ ...a, criatura: cr });
+      await voltarCriaturas();
+    }
+    cands.sort(ordemGrupos); const best = cands[0]; if (!best) return null;
+    q(`.hunt-lfg-criatura[data-lfg-criatura="${best.criatura}"]`)?.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150);
+    const card = await acharCard(best.lider); best.botao = card ? [...card.querySelectorAll('button')].find(x => !x.disabled) : null;
+    return best.botao ? best : null;
+  };
+  const escolherGrupoPaginas = async (nivel, soAmigos, amplo) => {
     if (!q('[data-hunt-lfg-paginas]')) return escolherGrupo(nivel, soAmigos, amplo);
     await irPrimeiraPagina();
     const cands = [];
@@ -1180,7 +1209,7 @@
     // não sou o líder da guilda: dou 90 s para o grupo dele aparecer antes de aceitar desconhecidos
     if (cfg.guildaPrioridade && liderMissoes() && nomePersonagem() !== liderMissoes() && Date.now() - ociosoDesde < 90e3) {
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1200);
-      if (!qa('.hunt-lfg-card').some(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === liderMissoes())) return;
+      if (!(await todosOsCards()).some(x => x.lider === liderMissoes())) return;
     }
 
     if (falhas < cfg.tentativasAntesDeAbrir) {
@@ -1435,7 +1464,7 @@
         // membro da guilda num grupo de fora, e o líder da guilda tem grupo público: vai para o grupo dele
         if (!ehLiderGuilda && !temAmigoNoGrupo() && !(cfg.juntarMeus && temMeuNoGrupo())) {
           q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
-          const card = qa('.hunt-lfg-card').find(c => c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() === liderMissoes());
+          const card = await acharCard(liderMissoes());
           const botao = card && [...card.querySelectorAll('button')].find(b => !b.disabled);
           q('.hunt-aba[data-hunt-aba=mobs]')?.click();
           if (botao) {
@@ -1454,8 +1483,8 @@
         LS.set('t.juntarMeus', Date.now());
         await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
         const lider = souLider() || !emGrupo();
-        const alvo = qa('.hunt-lfg-card').map(c => ({ c, lider: c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim(), vagas: (c.querySelector('.hunt-lfg-vagas')?.innerText || '0/6').split('/').map(Number) }))
-          .filter(x => x.lider && x.lider !== nome && ehMeu(x.lider) && x.vagas[0] < x.vagas[1] && [...x.c.querySelectorAll('button')].some(b => !b.disabled))
+        const alvo = (await todosOsCards())
+          .filter(x => x.lider && x.lider !== nome && ehMeu(x.lider) && x.vagas[0] < x.vagas[1] && x.temBotao)
           .sort((a, b) => rankMeu(a.lider) - rankMeu(b.lider))
           .find(x => !lider || rankMeu(x.lider) < rankMeu(nome));
         q('.hunt-aba[data-hunt-aba=mobs]')?.click();
@@ -1473,9 +1502,9 @@
       if (cfg.guildaPrioridade && cacando() && tamanhoGrupo() <= 1 && Date.now() - LS.get('t.juntar', 0) > 5 * 60e3) {
         LS.set('t.juntar', Date.now());
         await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
-        const outro = qa('.hunt-lfg-card').map(c => ({ c, lider: c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim() }))
+        const outro = (await todosOsCards())
           .find(x => x.lider && x.lider !== nome && ehGuilda(x.lider) && x.lider.localeCompare(nome) < 0);
-        if (outro) { log(`sozinho: indo para o grupo de ${outro.lider} (guilda)`); q('.hunt-stop')?.click(); await sleep(1500); qa('button').find(b => /cancel/i.test(b.innerText) && /p[úu]blic/i.test(b.innerText))?.click(); await sleep(800); [...outro.c.querySelectorAll('button')].find(b => !b.disabled)?.click(); pedidoPendente = { lider: outro.lider, t: Date.now() }; return; }
+        if (outro) { log(`sozinho: indo para o grupo de ${outro.lider} (guilda)`); q('.hunt-stop')?.click(); await sleep(1500); qa('button').find(b => /cancel/i.test(b.innerText) && /p[úu]blic/i.test(b.innerText))?.click(); await sleep(800); [...((await acharCard(outro.lider))?.querySelectorAll('button') || [])].find(b => !b.disabled)?.click(); pedidoPendente = { lider: outro.lider, t: Date.now() }; return; }
         q('.hunt-aba[data-hunt-aba=mobs]')?.click();
       }
       if (cfg.prey && cacando() && Date.now() - LS.get('t.prey.' + nome, 0) > 30 * 60e3) { LS.set('t.prey.' + nome, Date.now()); await cuidarPrey(); }
@@ -1586,7 +1615,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.13', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.14', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
