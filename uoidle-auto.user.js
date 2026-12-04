@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.12
+// @version      5.9.13
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -961,7 +961,13 @@
     }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
     const seguir = q('.invite-body .invite-yes') || q('button.invite-yes');
-    if (seguir && /follow|seguir|ally|aliado|tank/i.test(seguir.closest('.gump-frame')?.innerText || '')) { seguir.click(); log('confirmou quem seguir no grupo'); await sleep(1000); }
+    if (seguir && /follow|seguir|ally|aliado|tank/i.test(seguir.closest('.gump-frame')?.innerText || '')) {
+      /* v5.9.13: mago e arqueiro seguem um guerreiro (o tanque): o líder se for guerreiro, senão o primeiro guerreiro; guerreiro segue o líder (padrão do jogo) */
+      const sel = seguir.closest('.gump-frame')?.querySelector('select.follow-leader-escolha, #follow-quem'); let quem = '';
+      if (sel && /mage|mago|ranger|arqueiro/i.test(classeEfetiva() || '')) { const ops = [...sel.options]; const g = ops.find(o => /warrior|guerreiro/i.test(o.text) && /leader|líder/i.test(o.text)) || ops.find(o => /warrior|guerreiro/i.test(o.text));
+        if (g && sel.value !== g.value) { sel.value = g.value; sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); await sleep(300); } }
+      quem = sel?.selectedOptions?.[0]?.text || '';
+      seguir.click(); log(`confirmou quem seguir no grupo${quem ? `: ${quem}` : ''}`); await sleep(1000); }
 
     // Jogo atualizado / conexão perdida -> recarrega (o script volta sozinho)
     if (cfg.recarregarSeAtualizar) {
@@ -1580,7 +1586,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.12', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.13', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
