@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.3
+// @version      5.9.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -448,10 +448,12 @@
         q('[data-npcs-voltar]')?.click(); await sleep(300);
         if (!q(`[data-npc="${role}"]`)) continue;
         q(`[data-npc="${role}"]`).click(); await sleep(700);
+        const velhos = new Set(qa('button').filter(x => /^(Collect|Coletar|Harvest|Colher)\b/i.test(x.innerText.trim()))); // v5.9.4: não pegar o botão da janela anterior (fazendeiro pulado depois da mina)
         q(`[data-npc-ir="${role}"]`)?.click();
         let b = null;
-        for (let i = 0; i < 45 && !b; i++) { await sleep(1000); b = qa('button').find(x => /^(Collect|Coletar|Harvest|Colher)\b/i.test(x.innerText.trim())); }
+        for (let i = 0; i < 45 && !b; i++) { await sleep(1000); b = qa('button').find(x => !velhos.has(x) && /^(Collect|Coletar|Harvest|Colher)\b/i.test(x.innerText.trim())); }
         if (b && !b.disabled && /[1-9]/.test(b.innerText)) { b.click(); await sleep(1200); log(`${role}: ${b.innerText.trim()}`); }
+        else log(`${role}: nada a coletar${b ? ` (${b.innerText.trim().slice(0, 40)}${b.disabled ? ', bloqueado' : ''})` : ' (botão não encontrado)'}`);
         b?.closest('[class*=gump],[class*=janela],[class*=mina],[class*=fazenda]')?.querySelector('.gump-frame-close')?.click(); await sleep(300);
       } catch (e) { log(`coleta ${role} falhou: ${e.message}`); }
     }
@@ -997,7 +999,7 @@
       .filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
-      && (x.meu || x.rec == null || x.n >= 3 || x.rec >= nivel - (amplo ? 30 : (cfg.abaixoMax ?? 12))) /* v5.9.3: grupo com 3+ não é 'fácil demais' (Brigand fácil com líder forte rende muito); o XP esperado decide */ // grupo fácil demais rende pouco (só seus personagens são exceção); busca ampla (v5.8.22) aceita até 30 abaixo
+      && (x.meu || x.usuario || x.rec == null || x.rec >= nivel - (amplo ? 30 : x.n >= 3 ? (cfg.abaixoGrupo ?? 15) : (cfg.abaixoMax ?? 12))) /* v5.9.4: volta o piso de 15 abaixo para grupos 3+ (na v5.9.3 sem piso entrou em Skeleton fácil rec 15 com nível 31); a SAÍDA por fácil demais continua desligada */ // grupo fácil demais rende pouco (só seus personagens são exceção); busca ampla (v5.8.22) aceita até 30 abaixo
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
       && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3)
       && (x.meu || !(LS.get('liderRuim', {})[x.lider] > Date.now() - (x.amigo ? 30 : 60) * 60e3)) // não aceitou / grupo parado: ignora por 1 h (guilda/amigo: 30 min, v5.9.3)
@@ -1529,7 +1531,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.3', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.4', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
