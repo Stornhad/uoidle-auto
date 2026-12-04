@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.9
+// @version      5.9.10
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -423,10 +423,13 @@
   /* v5.8.22: cada reparo tira 10% da durabilidade MÁXIMA de cada peça consertada (texto do jogo), e só existe 'Repair all'. Antes de clicar, lê na tela cada peça (dur/max) e só conserta se a média estiver em reparoMedia (35%) ou menos, ou alguma em reparoMin (15%) ou menos. */
   const valeReparar = txt => { const ps = [...String(txt).matchAll(/(\d+)\s*\/\s*(\d+)\s*→/g)].map(m => +m[1] / +m[2]).filter(r => r >= 0 && r <= 1.01); if (!ps.length) return null; const media = ps.reduce((a, r) => a + r, 0) / ps.length, min = Math.min(...ps); return { vale: media <= (cfg.reparoMedia ?? 0.35) || min <= (cfg.reparoMin ?? 0.15), media, min, n: ps.length }; };
   /* v5.9.3: a tela de reparo mostra só ícones (data-loja-item='reparar…'); a durabilidade está no tooltip de cada um ('durability 267 / 300') */
-  const lerReparoTooltips = async () => { const ps = [];
+  const lerReparoTooltips = async () => { const ps = []; let anterior = '';
+    const sumir = async () => { for (const el of qa('.item-tooltip-anchor, [data-loja-item], .paperdoll-slot')) for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) el.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, { bubbles: true })); for (let i = 0; i < 8 && q('.item-tooltip'); i++) await sleep(80); };
+    await sumir(); // v5.9.10: um tooltip velho (do arco lido no equipamento) foi lido como se fosse das 3 peças do Tailor e consertou peças a 99%
     for (const b of qa('.city-shop-gump [data-loja-item^=reparar]')) { const rc = b.getBoundingClientRect(), o = { bubbles: true, clientX: rc.x + rc.width / 2, clientY: rc.y + rc.height / 2 };
       for (const ev of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']) b.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
-      let t = ''; for (let i = 0; i < 6 && !t; i++) { await sleep(120); t = q('.item-tooltip')?.innerText || ''; }
+      let t = ''; for (let i = 0; i < 8 && (!t || t === anterior); i++) { await sleep(120); t = q('.item-tooltip')?.innerText || ''; }
+      if (t && t === anterior) { t = ''; } else anterior = t; // mesmo texto do item anterior = tooltip velho: não conta
       for (const ev of ['pointerout', 'pointerleave', 'mouseout', 'mouseleave']) b.dispatchEvent(new (ev.startsWith('pointer') ? PointerEvent : MouseEvent)(ev, o));
       const m = t.match(/durab\w*\s*(\d+)\s*\/\s*(\d+)/i); if (m && +m[2] > 0) ps.push(+m[1] / +m[2]); await sleep(60); }
     if (!ps.length) return null; const media = ps.reduce((a, b) => a + b, 0) / ps.length, min = Math.min(...ps);
@@ -444,7 +447,7 @@
         const aba = qa('.city-shop-gump button').find(b => /^(Repair|Reparar|Consertar)/i.test(b.innerText.trim()));
         if (!aba) { log(`reparo ${npc}: sem aba de reparo`); continue; }
         aba.click(); await sleep(800);
-        const tudo = q('[data-loja-reparar-tudo]');
+        let tudo = q('[data-loja-reparar-tudo]'); for (let i = 0; i < 6 && !tudo; i++) { await sleep(500); tudo = q('[data-loja-reparar-tudo]'); } // v5.9.10: a aba do Carpenter demora a montar (arco do Minamoto a 28% ficou sem conserto)
         if (!tudo) log(`reparo ${npc}: nada a consertar com este ofício`);
         else if (tudo.disabled) log(`reparo ${npc}: BOTÃO BLOQUEADO (${tudo.innerText.replace(/\s+/g, ' ').trim()}) — falta ouro ou material?`);
         else { const txt = tudo.innerText.replace(/\s+/g, ' ').trim(); const av = valeReparar(q('.city-shop-gump')?.innerText || '') || await lerReparoTooltips();
@@ -909,7 +912,7 @@
     log(`equip ${nome}: ` + (itens.filter(i => i.nome).map(i => `${i.nome} ${i.dur ?? '?'}/${i.durMax ?? '?'}`).join(', ') || 'NADA vestido'));
     if (faltando.length) { log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (confirmado em 2 leituras): não caça até repor`); badge(`⚠ ${nome} sem ${faltando.join(' e ')}`); return 'falta'; }
     LS.set('semEquip.' + nome, 0); LS.set('faltaEquip.' + nome, 0);
-    const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax <= (cfg.durMinima ?? 0.15));
+    const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax <= (['1', '2'].includes(String(i.camada)) ? (cfg.durMinimaArma ?? 0.25) : (cfg.durMinima ?? 0.15))); // v5.9.10: arma conserta com 25% (sem arma não há dano)
     if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(true); return 'reparou'; }
     return 'ok';
   };
@@ -1567,14 +1570,14 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.9', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.10', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
     pausar() { LS.set('pausado', true); log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
     retomar() { LS.set('pausado', false); try { if (emGrupo() && !souLider() && liderAtual()) { LS.set('grupoUsuario', { lider: liderAtual(), nome: nomePersonagem(), t: Date.now() }); log(`grupo escolhido por você: ${liderAtual()} (mantenho; só saio se acabar, o líder parar ou para o boss)`); } } catch {} ultimoProgresso = Date.now(); ultimoTick = Date.now(); membroParadoDesde = null; ociosoDesde = null; log('retomado pelo usuário'); badge('retomando…'); if (!timer) window.__uoAuto.start(); }, // v5.9: o tempo pausado não conta como '15 min sem caçar'
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
-    dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
+    dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
     _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
