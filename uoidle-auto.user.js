@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.8
+// @version      5.9.9
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1320,7 +1320,7 @@
       if (ajusteChar() > 0 && Date.now() - (cfg.ultimaMorte || 0) > 6 * 36e5 && Date.now() - (cfg.ultimoDecaimento || 0) > 6 * 36e5) { cfg.ajusteMorte -= 5; cfg.ultimoDecaimento = Date.now(); save(); }
       // personagem do Gauntlet: 10 min antes do boss, a conta fica com o personagem de maior nível
       { const { h, m } = brt(); const chars = LS.get('chars', []); const maior = personagemDoBoss();
-        if (cfg.boss && chars.length > 1 && HORAS_BOSS.includes((h + 1) % 24) && m >= 48 && m < 57 && maior && nome && maior.nome !== nome && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
+        if (cfg.boss && chars.length > 1 && HORAS_BOSS.includes((h + 1) % 24) && m >= (cfg.trocaBossMin ?? 56) && m < 59 && maior && nome && maior.nome !== nome && Date.now() - LS.get('ultimaTroca', 0) > 60e3) { // v5.9.9: troca para o boss só aos :56 (era :48; o boss dorme 30 s ao nascer)
           log(`boss chegando: trocando para ${maior.nome} (maior nível com energia)`); LS.set('antesDoBoss', { nome, ate: Date.now() + 15 * 60e3 }); LS.set('forcar', maior.nome); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); return; } }
       // depois do boss, devolve a conta para quem estava jogando antes dele (se ainda tiver energia)
       { const ab = LS.get('antesDoBoss', null); const antes = typeof ab === 'string' ? ab : ab?.nome, ate = typeof ab === 'string' ? 0 : (ab?.ate || 0);
@@ -1567,7 +1567,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.8', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.9', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
