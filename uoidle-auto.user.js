@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.14
+// @version      5.9.15
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -155,8 +155,9 @@
       for (const dif of difsSolo()) {
         const rec = recEfetivo(fam, dif); if (rec == null || soloEvita(fam, dif, f.card)) continue;
         const xph = cfg.prioridadeXP === false ? rec : xpHora(fam, dif, false);
-        if (rec <= tetoSolo(nivel) && (!best || xph > best.xph || (xph === best.xph && rec > best.rec)))
-          best = { fam, card: f.card, dif, rec, xph };
+        const noPiso = rec >= nivel - (cfg.abaixoSolo ?? 15); // v5.9.15: Minamoto 48 abriu Brigand trivial (rec 20) a 12%/h
+        if (rec <= tetoSolo(nivel) && (!best || (noPiso && !best.noPiso) || (noPiso === !!best.noPiso && (xph > best.xph || (xph === best.xph && rec > best.rec)))))
+          best = { fam, card: f.card, dif, rec, xph, noPiso };
       }
     }
     if (!best) { /* v5.8.12: teto abaixo de toda a tabela (nível baixo + margem -3 + folga de morte) travava o personagem em loop 'sem caçada adequada'. Cai para a caçada mais fácil que existir. */
@@ -348,7 +349,8 @@
     LS.set('consumo.' + nome, h);
   };
   const taxas = () => LS.get('consumo.' + nomePersonagem(), { taxa: {} }).taxa;
-  const peso = () => { const p = qa('[role=progressbar]').find(e => /Weight|Peso/i.test(e.getAttribute('aria-label') || '')); return p ? { atual: +p.getAttribute('aria-valuenow'), max: +p.getAttribute('aria-valuemax') } : null; };
+  const peso = () => { const p = qa('[role=progressbar]').find(e => /Weight|Peso/i.test(e.getAttribute('aria-label') || '')); if (p) return { atual: +p.getAttribute('aria-valuenow'), max: +p.getAttribute('aria-valuemax') };
+    const m = (document.querySelector('.inventory-gump')?.textContent || '').match(/(?:Backpack|Mochila)\s*\|?\s*(\d+)\s*\/\s*(\d+)/i); return m ? { atual: +m[1], max: +m[2] } : null; }; // v5.9.15: a barra de peso saiu do topo (jogo 04/12); lê da mochila
 
   // Monta a lista de compras: divide o peso livre entre os itens usados, na proporção do consumo
   const listaDeCompras = (sup) => {
@@ -1299,7 +1301,7 @@
   // =====================================================================
   // AUTOCHECAGEM: avisa (selo + log) se um elemento-chave do jogo sumiu — sinal de que o jogo mudou
   // =====================================================================
-  const CHAVES = { '.chrome-id-boss': 'botão do boss', '.chrome-portrait-wrap': 'retrato', '.chrome-suprimentos-botao': 'suprimentos', '[role=progressbar][aria-label=Weight]': 'barra de peso', '.settings-trigger': 'configurações', '[data-anel-xp]': 'anel de XP' };
+  const CHAVES = { '.chrome-id-boss': 'botão do boss', '.chrome-portrait-wrap': 'retrato', '.chrome-suprimentos-botao': 'suprimentos', '.settings-trigger': 'configurações', '[data-anel-xp]': 'anel de XP' };
   const faltando = {};
   const autochecar = () => {
     if (!nomePersonagem()) return null;
@@ -1507,6 +1509,12 @@
         if (outro) { log(`sozinho: indo para o grupo de ${outro.lider} (guilda)`); q('.hunt-stop')?.click(); await sleep(1500); qa('button').find(b => /cancel/i.test(b.innerText) && /p[úu]blic/i.test(b.innerText))?.click(); await sleep(800); [...((await acharCard(outro.lider))?.querySelectorAll('button') || [])].find(b => !b.disabled)?.click(); pedidoPendente = { lider: outro.lider, t: Date.now() }; return; }
         q('.hunt-aba[data-hunt-aba=mobs]')?.click();
       }
+      /* v5.9.15: caçando na própria caçada com menos de 3 pessoas: a lista pública só aparece fora da caçada, então a cada 15 min sai da própria
+         e deixa o ciclo normal procurar grupo (missão > XP); sem grupo adequado, reabre a própria caçada (agora no nível certo) */
+      if (cacando() && souLider() && tamanhoGrupo() < 3 && !noBoss && !janelaBoss() && Date.now() - LS.get('t.trocarParaGrupo', 0) > (cfg.buscaGrupoMin ?? 15) * 60e3) {
+        LS.set('t.trocarParaGrupo', Date.now()); log(`caçada própria com ${tamanhoGrupo()} pessoa(s): saindo para procurar um grupo público melhor`);
+        falhas = 0; await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); } return;
+      }
       if (cfg.prey && cacando() && Date.now() - LS.get('t.prey.' + nome, 0) > 30 * 60e3) { LS.set('t.prey.' + nome, Date.now()); await cuidarPrey(); }
       // grupo de estranho fácil demais (pelo rec visto ao entrar; não depende da janela de caça aberta)
       { const ug = LS.get('ultimoGrupo', {}), nv = nivelPersonagem();
@@ -1615,7 +1623,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.14', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.15', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
