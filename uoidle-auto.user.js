@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.17
+// @version      5.9.18
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1022,7 +1022,7 @@
     const tk = q('[data-boss-tickets-entrar]');
     if (tk) {
       if (!tk.disabled) { tk.click(); log('entrando no Dark Father'); }
-      else { q('[data-boss-tickets-fechar]')?.click(); log('Dark Father: faltam tickets, pulando'); tentBoss = 99; }
+      else { q('[data-boss-tickets-fechar]')?.click(); log('Dark Father: faltam tickets, pulando'); tentBoss = 99; LS.set('t.bossFim', Date.now()); }
       await sleep(1000);
     } else log('clicou em Entrar no boss');
     const aviso = q('[data-boss-aviso]');
@@ -1404,8 +1404,9 @@
         if (antes && antes === nome) LS.set('antesDoBoss', null);
         // só depois que o boss começou e a janela dele fechou (antes disso, "fora da janela" é o pré-boss — bug da v5.0.10)
         else if (antes && ate && Date.now() > ate + 75 * 60e3) { LS.set('antesDoBoss', null); log(`volta pós-boss para ${antes} expirou (antiga): sigo com ${nome}`); }
-        else if (antes && nome && !noBoss && Date.now() > ate && (!janelaBoss() || Date.now() - LS.get('t.bossFim', 0) < 30 * 60e3) && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
+        else if (antes && nome && !noBoss && (Date.now() > ate || (Date.now() - LS.get('t.bossFim', 0) > 60e3 && Date.now() - LS.get('t.bossFim', 0) < 30 * 60e3)) && (!janelaBoss() || Date.now() - LS.get('t.bossFim', 0) < 30 * 60e3) && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
           const z = LS.get('zerados', {})[antes]; LS.set('antesDoBoss', null);
+          { const em = energiaMin(); if ((em ?? 0) > (cfg.energiaFicarPosBoss ?? 60)) { log(`boss passou: ${nome} tem ${Math.floor(em / 60)}h${String(em % 60).padStart(2, '0')} de energia, joga até acabar e depois segue o revezamento (não volto para ${antes})`); return; } } // v5.9.18: regra do usuário (05/12)
           if (grupoDoUsuario()) { log(`boss passou: ${nome} está no grupo que você escolheu (${liderAtual()}), fico com ele em vez de voltar para ${antes}`); return; } // v5.9.17
           if (!(z > Date.now() - 6 * 36e5)) { log(`boss passou: voltando para ${antes}`); LS.set('forcar', antes); LS.set('ultimaTroca', Date.now()); await sairDaCacaEsperar(); await sairDoPersonagem(); return; }
           log(`boss passou: ${antes} está sem energia, sigo com ${nome}`);
