@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.15
+// @version      5.9.16
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -93,11 +93,14 @@
 
   // Nível recomendado efetivo de uma caçada (família + dificuldade):
   // o maior entre as criaturas que aparecem até essa dificuldade.
-  const recEfetivo = (familia, dif) => {
+  /* v5.9.16: a penalidade da dificuldade representa a leva inteira batendo (até 7 monstros, 3 elite no inferno). Em grupo, a leva se divide:
+     com n pessoas vale 2/n da penalidade (sozinho/dupla: inteira; 6 pessoas: 1/3). */
+  const fatorPenalidade = n => Math.min(1, 2 / Math.max(1, n || 1));
+  const recEfetivo = (familia, dif, n) => {
     const f = BESTIARIO[familia]; if (!f) return null;
     const di = DIFS.indexOf(dif);
     const recs = f.criaturas.filter(c => DIFS.indexOf(c.dif) <= di).map(c => c.rec);
-    return recs.length ? Math.max(...recs) + ((cfg.penalidadeDif || {})[dif] || 0) + ajusteChar() : null;
+    return recs.length ? Math.max(...recs) + Math.round(((cfg.penalidadeDif || {})[dif] || 0) * fatorPenalidade(n)) + ajusteChar() : null;
   };
   const semArtigo = n => String(n || '').trim().replace(/^(a|an|the|um|uma|o)\s+/i, '').toLowerCase();
   const familiaDoMonstro = nome => Object.keys(BESTIARIO).find(k => BESTIARIO[k].criaturas.some(c => semArtigo(c.nome) === semArtigo(nome)));
@@ -113,16 +116,37 @@
   /* v5.9 XP ESPERADO: o "?" (Details) de cada card de caçada mostra o XP/h das sessões (último e recorde, solo e party).
      Valor de uma caçada = XP/h medido (último) ajustado pela dificuldade; sem medição, XP médio por kill do bestiário x calibração.
      O medido fica limitado entre 1/3 e 3x da estimativa (recordes estranhos, ex.: Rat a 721K/h). Só ordena dentro do teto seguro. */
+  /* v5.9.16: estrutura de cada dificuldade (lida do '?' de dificuldade em 05/12; relida 1x/dia): monstros por leva, fortes, elite, segundos até a próxima */
+  const DIF_INFO_PADRAO = { trivial: [1, 0, 0, 50], facil: [2, 0, 0, 53], medio: [3, 1, 0, 56], desafiador: [4, 2, 0, 59], dificil: [5, 3, 1, 62], pesadelo: [6, 3, 2, 65], inferno: [7, 3, 3, 68] };
+  const difInfo = dif => { const d = (LS.get('difInfo', null)?.dados || DIF_INFO_PADRAO)[dif] || DIF_INFO_PADRAO[dif] || [1, 0, 0, 50]; return { leva: d[0], fortes: d[1], elite: d[2], volta: d[3] }; };
+  /* XP de uma leva = comuns × XP da criatura comum (trivial) + fortes × XP da forte (a que entra no médio) + elite × XP da elite (a que entra no difícil) */
+  const xpLeva = (fam, dif, card) => { const f = BESTIARIO[fam]; if (!f) return 0; const pc = LS.get('mobsCard', {})[card || f.card];
+    const xpDe = nome => (f.criaturas.find(z => semArtigo(z.nome) === semArtigo(nome)) || {}).xp || 0;
+    const lista = (pc && pc.length ? pc.map(c => ({ dif: c.dif, xp: xpDe(c.nome) })) : f.criaturas.map(c => ({ dif: c.dif, xp: c.xp }))).filter(c => c.xp > 0);
+    const media = arr => arr.length ? arr.reduce((a, c) => a + c.xp, 0) / arr.length : 0;
+    const com = media(lista.filter(c => c.dif === 'trivial')) || media(lista), forte = media(lista.filter(c => c.dif === 'medio')) || com, eli = media(lista.filter(c => c.dif === 'dificil')) || forte;
+    const i = difInfo(dif); return Math.max(0, i.leva - i.fortes - i.elite) * com + i.fortes * forte + i.elite * eli; };
+  const lerDifInfo = async () => { // lê o '?' de cada dificuldade (tela de dificuldade ou caçada ativa); 1x por dia
+    const atual = LS.get('difInfo', null); if (atual && Date.now() - atual.ts < 24 * 36e5) return;
+    const dados = {};
+    for (const a of qa('.hunt-nivel-dica')) { const nv = a.querySelector('.hunt-nivel')?.dataset.nivel, b = a.querySelector('.hunt-mob-tip-btn'); if (!nv || !b) continue;
+      b.click(); let t = ''; for (let i = 0; i < 6 && !t; i++) { await sleep(120); t = qa('.dica-dificuldade-bloco').map(e => e.innerText).find(x => /per group|por grupo/i.test(x)) || ''; }
+      if (b.getAttribute('aria-expanded') === 'true') b.click(); await sleep(80);
+      const m = t.match(/(\d+)\s*(?:per group|por grupo)[^\d]*(\d+)\s*s/i); if (!m) continue;
+      const fo = t.match(/(\d+)\s*(?:strong|fortes?)/i), el = t.match(/(\d+)\s*elite/i);
+      dados[nv] = [+m[1], fo ? +fo[1] : 0, el ? +el[1] : 0, +m[2]]; }
+    if (Object.keys(dados).length >= 5) { LS.set('difInfo', { ts: Date.now(), dados }); log(`dificuldades lidas: ${Object.entries(dados).map(([k, v]) => `${k} ${v[0]}/${v[1]}f/${v[2]}e`).join(', ')}`); }
+  };
   const xpKill = (fam, dif, card) => { const f = BESTIARIO[fam]; if (!f) return 0; const di = DIFS.indexOf(dif);
     const pc = LS.get('mobsCard', {})[card || f.card]; if (pc && pc.length) { const xx = pc.filter(c => di < 0 || DIFS.indexOf(c.dif) <= di).map(c => (f.criaturas.find(z => semArtigo(z.nome) === semArtigo(c.nome)) || {}).xp).filter(x => x > 0); if (xx.length) return xx.reduce((a, b) => a + b, 0) / xx.length; } // v5.9.2: só as criaturas do card (Lich/Spectre inflavam o Skeleton)
     const xs = f.criaturas.filter(c => di < 0 || DIFS.indexOf(c.dif) <= di).map(c => c.xp).filter(x => x > 0); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0; };
   const sessoesDe = (nome = nomePersonagem()) => LS.get('sessoesMob.' + nome, null)?.dados || {};
   const xpHora = (fam, dif, party) => {
-    const base = xpKill(fam, dif); if (!base) return 0;
+    const base = xpLeva(fam, dif) * 60 / difInfo(dif).volta; if (!base) return 0; // v5.9.16: XP da leva inteira por minuto de ciclo (antes: média de um monstro)
     const s = sessoesDe(), lado = party ? 'party' : 'solo', rs = [];
-    for (const [f, v] of Object.entries(BESTIARIO)) { const m = v.card && s[v.card]?.[lado]?.ult, k = xpKill(f, 'trivial'); if (m && k) rs.push(m / k); }
+    for (const [f, v] of Object.entries(BESTIARIO)) { const m = v.card && s[v.card]?.[lado]?.ult, k = xpLeva(f, 'trivial') * 60 / difInfo('trivial').volta; if (m && k) rs.push(m / k); }
     rs.sort((a, b) => a - b); const K = rs.length >= 3 ? rs[rs.length >> 1] : 1000, est = base * K;
-    const med = s[BESTIARIO[fam]?.card]?.[lado]?.ult, k0 = xpKill(fam, 'trivial') || base;
+    const med = s[BESTIARIO[fam]?.card]?.[lado]?.ult, k0 = (xpLeva(fam, 'trivial') * 60 / difInfo('trivial').volta) || base;
     return med ? Math.min(med * base / k0, est * 3) : est; // v5.9.2: medido baixo vale como medido (antes era elevado a est/3)
   };
   const faixaXP = v => v > 0 ? Math.round(Math.log(v) / Math.log(1.2)) : -99; // diferença menor que ~20% conta como empate
@@ -738,6 +762,7 @@
   const grupoDoUsuario = () => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.nome === nomePersonagem() && emGrupo() && liderAtual() === gu.lider && Date.now() - gu.t < 12 * 36e5; };
   const grupoConfiavel = () => { const l = liderAtual(); return !!l && (ehMeu(l) || ehAmigo(l) || ehGuilda(l)) && !(LS.get('liderRuim', {})[l] > Date.now() - 60 * 60e3); };
   const processarMorte = (nome, monstro, xp, nvAntes, nvDepois, simulada, hm) => {
+    try { LS.set('t.ultimaMorte.' + nome, Date.now()); } catch {} // v5.9.16: dificuldade ao vivo desce depois de morte
     const tarde = !!hm && (() => { const d = new Date(), [h, m] = hm.split(':').map(Number); return ((d.getHours() * 60 + d.getMinutes()) - (h * 60 + m) + 1440) % 1440 > 2; })(); // v5.9.3: morte vista mais de 2 min depois: só virtudes, sem pausa
     const agora = Date.now();
     const fam = familiaDoMonstro(monstro) || monstro || '?';
@@ -1022,7 +1047,7 @@
       const dif = di != null ? DIFS[+di - 1] : DIFS.find(d => new RegExp(d, 'i').test(regras));
       const monstro = c.querySelector('.hunt-lfg-card-arte')?.dataset.tip;
       const fam = familiaDoMonstro(monstro);
-      const rec = fam && dif ? recEfetivo(fam, dif) : null;
+      const rec = fam && dif ? recEfetivo(fam, dif, n + 1) : null; // v5.9.16: com o grupo que vou formar
       const botao = [...c.querySelectorAll('button')].find(b => !b.disabled);
       const tagCard = c.querySelector('[data-lfg-guilda]')?.getAttribute('data-lfg-guilda');
       const daGuilda = cfg.guildaPrioridade && (ehGuilda(lider) || (!!tagCard && tagCard === guilda().tag));
@@ -1033,7 +1058,7 @@
       let xph = fam && dif ? xpHora(fam, dif, true) : 0; // v5.9
       /* v5.9.6: o que o PRÓPRIO personagem mediu com este líder/família nas últimas 24 h vale mais que a estimativa do "?" (Rat inferno do CocozaoDuroEseco: ~78K esperado, ~20%/h medido) */
       { const nn = nomePersonagem(), hh = LS.get('xp.hist', []).filter(h => h.nome === nn && h.fam === fam && Date.now() - h.ts < 24 * 36e5 && (h.min || 0) >= 10 && (h.grupo || 1) >= 2);
-        const minT = hh.reduce((a, h) => a + h.min, 0); if (fam && minT >= 20) { const porH = hh.reduce((a, h) => a + h.ganho, 0) / minT * 60, ref = cfg.xpRefHora ?? 60; xph *= Math.max(0.2, Math.min(1.5, porH / ref)); } }
+        const minT = hh.reduce((a, h) => a + h.min, 0); if (fam && minT >= 20) { const porH = hh.reduce((a, h) => a + h.ganho, 0) / minT * 60, ref = cfg.xpRefHora ?? 60; xph *= Math.max(0.03, Math.min(1.5, Math.pow(porH / ref, 1.5))); /* v5.9.16: medição ruim pesa mais (a estimativa por leva infla dificuldades altas) */ } }
       const usuario = (() => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.lider === lider && gu.nome === nomePersonagem() && Date.now() - gu.t < 12 * 36e5; })(); // v5.9.3
       return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario };
     }).filter(x => !soAmigos || x.amigo)
@@ -1162,6 +1187,7 @@
     if (!card) { log('sem card de caçada para ' + alvo.fam + ', ignorando'); BESTIARIO[alvo.fam].card = null; return false; }
     card.click(); await sleep(700);
     q('[data-passo-trocar="2"]')?.click(); await sleep(400);
+    try { await lerDifInfo(); } catch (e) { if (estaPausado()) throw e; } // v5.9.16
     q(`.hunt-nivel[data-nivel="${alvo.dif}"]`)?.click(); await sleep(700);
     const jaPublica = qa('button').some(b => /cancel/i.test(b.innerText) && /p[úu]blic/i.test(b.innerText));
     if (!jaPublica) {
@@ -1515,6 +1541,20 @@
         LS.set('t.trocarParaGrupo', Date.now()); log(`caçada própria com ${tamanhoGrupo()} pessoa(s): saindo para procurar um grupo público melhor`);
         falhas = 0; await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); } return;
       }
+      /* v5.9.16: DIFICULDADE AO VIVO na caçada que o script abriu: com 3+ pessoas há 2 min sobe para a de mais XP que o grupo aguenta;
+         grupo encolheu para menos de 3 ou alguém morreu nos últimos 10 min: volta para a dificuldade segura de quem caça sozinho */
+      { const cs = LS.get('cacaDoScript', {}), n = tamanhoGrupo(), nv = nivelPersonagem();
+        if (cfg.difAoVivo !== false && cacando() && souLider() && cs.nome === nome && cs.fam && nv && !noBoss && Date.now() - LS.get('t.difVivo', 0) > 3 * 60e3) {
+          if (n >= 3) { if (!LS.get('t.grupo3', 0)) LS.set('t.grupo3', Date.now()); } else LS.set('t.grupo3', 0);
+          const estavel = n >= 3 && Date.now() - LS.get('t.grupo3', 0) > 2 * 60e3, morteRecente = Date.now() - LS.get('t.ultimaMorte.' + nome, 0) < 10 * 60e3;
+          const ok = d => { const r = recEfetivo(cs.fam, d, estavel && !morteRecente ? n : 1); if (r == null) return false;
+            return estavel && !morteRecente ? r <= nv + cfg.margemGrupo : (r <= tetoSolo(nv) && difsSolo().includes(d) && !soloEvita(cs.fam, d)); };
+          const alvoD = DIFS.filter(ok).sort((a, b) => xpLeva(cs.fam, b) * 60 / difInfo(b).volta - xpLeva(cs.fam, a) * 60 / difInfo(a).volta)[0];
+          await abrirCaca(); await sleep(400); try { await lerDifInfo(); } catch (e) { if (estaPausado()) throw e; }
+          const atual = q('.hunt-niveis-vivos .hunt-nivel[aria-pressed="true"], .hunt-niveis-vivos .hunt-nivel.chrome-btn-active')?.dataset.nivel;
+          if (alvoD && atual && alvoD !== atual) { const b = q(`.hunt-niveis-vivos .hunt-nivel[data-nivel="${alvoD}"]`);
+            if (b && !b.disabled) { b.click(); await sleep(600); LS.set('t.difVivo', Date.now()); log(`dificuldade ao vivo: ${atual} → ${alvoD} (${n} no grupo${morteRecente ? ', morte recente' : ''})`); } }
+          else LS.set('t.difVivo', Date.now()); } }
       if (cfg.prey && cacando() && Date.now() - LS.get('t.prey.' + nome, 0) > 30 * 60e3) { LS.set('t.prey.' + nome, Date.now()); await cuidarPrey(); }
       // grupo de estranho fácil demais (pelo rec visto ao entrar; não depende da janela de caça aberta)
       { const ug = LS.get('ultimoGrupo', {}), nv = nivelPersonagem();
@@ -1623,7 +1663,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.15', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.16', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
