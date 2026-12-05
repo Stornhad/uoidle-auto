@@ -377,6 +377,9 @@
     const m = (document.querySelector('.inventory-gump')?.textContent || '').match(/(?:Backpack|Mochila)\s*\|?\s*(\d+)\s*\/\s*(\d+)/i); return m ? { atual: +m[1], max: +m[2] } : null; }; // v5.9.15: a barra de peso saiu do topo (jogo 04/12); lê da mochila
 
   // Monta a lista de compras: divide o peso livre entre os itens usados, na proporção do consumo
+  /* v5.9.18: a munição da arma na mão tem consumo mínimo mesmo sem medição (o Hasheed trocou arco por besta e ficou sem bolts: o consumo só existia para arrows) */
+  const municaoDaArma = () => { const a = LS.get('arma.' + nomePersonagem(), ''); if (/crossbow|besta/i.test(a)) return 'bolt'; if (/bow|arco/i.test(a)) return 'arrow'; return null; };
+  const taxasArma = () => { const tx = { ...taxas() }; const m = municaoDaArma(); if (m) { const o = m === 'bolt' ? 'arrow' : 'bolt'; tx[m] = Math.max(tx[m] || 0, tx[o] || 0, 100); } return tx; };
   const listaDeCompras = (sup) => {
     const l = listaDeCompras0(sup), tx = taxas(), pz = peso();
     // bandagem no fim: compra garantida (mesmo com a mochila pesada ou sem consumo medido) — é o que mantém vivo
@@ -387,7 +390,7 @@
     return l;
   };
   const listaDeCompras0 = (sup) => {
-    const tx = taxas(), pz = peso(); if (!pz) return [];
+    const tx = taxasArma(), pz = peso(); if (!pz) return [];
     let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
     /* v5.8.19: reagentes usados têm estoque mínimo (reagenteMinimo, 500), além das N horas de consumo. A mochila não é mais repartida pelo consumo (o item pouco usado recebia uma fatia mínima: 70 black pearl); só se o total não couber no peso livre é que tudo é reduzido na mesma proporção. */
     const usados = Object.entries(tx).filter(([k, t]) => (t > 1 || (ehReag(k) && t > 0)) && lojaDe(k) && !jogoCuida(k) && !municaoInutil(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5));
@@ -400,7 +403,8 @@
   };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const precisaRepor = (sup, soEssencial) => {
-    const tx = taxas();
+    const tx = taxasArma();
+    { const m = municaoDaArma(); if (m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30) return true; } // v5.9.18: sem munição da arma na mão = volta para comprar
     return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
       if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
       if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
