@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.16
+// @version      5.9.17
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1013,6 +1013,7 @@
     const dentro = !!q('[data-boss-meu-dano]') || !!q('[data-boss-sair]') || !!q('[data-boss-saindo]');
     if (dentro) { if (!noBoss) log('na arena do boss'); noBoss = true; return true; }
     const entrar = q('[data-boss-entrar]');
+    if (entrar && semProtecao()) { try { await manterVirtudes(true); } catch (e) { if (estaPausado()) throw e; } } // v5.9.17: confere no painel antes de desistir (linha velha do log marcou as virtudes como faltando e a Elentari perdeu o boss das 12h)
     if (entrar && semProtecao()) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} sem Compassion/Spirituality, não entro`); tentBoss = 99; return false; } // v5.8.20
     if (entrar && (nivelPersonagem() || 0) < (cfg.nivelMinBoss ?? 25)) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} (nível ${nivelPersonagem()}) abaixo do nível mínimo ${cfg.nivelMinBoss ?? 25}, não entro`); tentBoss = 99; return false; } // v5.8.12
     if (!entrar || tentBoss >= 6) return false; // fora da arena: se estava no boss, ele acabou (antes ficava parado até hh:58)
@@ -1405,6 +1406,7 @@
         else if (antes && ate && Date.now() > ate + 75 * 60e3) { LS.set('antesDoBoss', null); log(`volta pós-boss para ${antes} expirou (antiga): sigo com ${nome}`); }
         else if (antes && nome && !noBoss && Date.now() > ate && (!janelaBoss() || Date.now() - LS.get('t.bossFim', 0) < 30 * 60e3) && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
           const z = LS.get('zerados', {})[antes]; LS.set('antesDoBoss', null);
+          if (grupoDoUsuario()) { log(`boss passou: ${nome} está no grupo que você escolheu (${liderAtual()}), fico com ele em vez de voltar para ${antes}`); return; } // v5.9.17
           if (!(z > Date.now() - 6 * 36e5)) { log(`boss passou: voltando para ${antes}`); LS.set('forcar', antes); LS.set('ultimaTroca', Date.now()); await sairDaCacaEsperar(); await sairDoPersonagem(); return; }
           log(`boss passou: ${antes} está sem energia, sigo com ${nome}`);
         } }
@@ -1663,7 +1665,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.16', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: '5.9.17', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
