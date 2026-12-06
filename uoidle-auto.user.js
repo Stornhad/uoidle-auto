@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.22
+// @version      5.9.23
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1114,10 +1114,13 @@
         const minT = hh.reduce((a, h) => a + h.min, 0); if (fam && minT >= 20) { const porH = hh.reduce((a, h) => a + h.ganho, 0) / minT * 60, ref = cfg.xpRefHora ?? 60; xph *= Math.max(0.03, Math.min(1.5, Math.pow(porH / ref, 1.5))); /* v5.9.16: medição ruim pesa mais (a estimativa por leva infla dificuldades altas) */ } }
       const usuario = (() => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.lider === lider && gu.nome === nomePersonagem() && Date.now() - gu.t < 12 * 36e5; })(); // v5.9.3
       const herdado = (() => { const h = LS.get('herdarGrupo', null); return !!h && h.lider === lider && Date.now() - h.t < 30 * 60e3; })(); // v5.9.21
-      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado };
+      const txtCusto = c.innerText || c.textContent || '';
+      const custo = /\b(Costs?|Custos?)\s*:\s*(ON|ligad)/i.test(txtCusto) ? (+(((txtCusto.match(/min\.?\s*([\d.,]+)\s*(gp|ouro|gold)/i) || [])[1] || '0').replace(/[.,]/g, '')) || 1) : 0; // v5.9.23: grupo com custo cobra para entrar (Stornhad pagou 50k)
+      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado, custo };
   };
   const escolherGrupo = (nivel, soAmigos, amplo) => {
     const cards = qa('.hunt-lfg-card').map(infoCard).filter(x => !soAmigos || x.amigo)
+      .filter(x => !x.custo || x.meu || x.usuario || (cfg.custoMaxGrupo ?? 0) >= x.custo) // v5.9.23: não entra em grupo que cobra ('Costs: ON')
       .filter(x => x.meu || x.n >= 2 || !soloEvita(x.fam, x.dif, slug(x.monstro || ''))) // v5.9: grupo de 2 (o líder + eu) é caçada solo: sem elementais nem magos
       .filter(x => !x.offline)
       .filter(x => x.meu || !(LS.get('famFraca.' + nomePersonagem(), {})[familiaDoMonstro(x.monstro)] > Date.now() - 60 * 60e3)) // v5.8.22: família que rendeu pouco na última hora
@@ -1767,7 +1770,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.22', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.23', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
