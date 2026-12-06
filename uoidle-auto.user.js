@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.18
+// @version      5.9.19
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -32,7 +32,7 @@
     folgaPeso: 0.15,        // deixa 15% do peso livre para loot
     trocarPersonagem: true, // energia zerada -> troca para outro personagem da conta
     energiaMinimaVoltar: 60,// min de energia para voltar a caçar com um personagem que estava zerado
-    amigos: ['Kxota', 'KillJoy', 'Death-Knight', 'Death Mago', 'Yuri KC', 'Elentari', 'MinamotonoTame', 'Stornhad', 'HahmedHasheed', 'MagoMerDin', 'Juggernaut'], // prioridade (inclui seus personagens)
+    amigos: ['Kxota', 'KillJoy', 'Death-Knight', 'Death Mago', 'Yuri KC', 'Elentari', 'MinamotonoTame', 'Stornhad', 'HahmedHasheed', 'MagoMerDin', 'Juggernaut', 'ZERO', 'ZeMarreta'], // prioridade (inclui seus personagens)
     ouroMinimo: 5000,       // não compra se o ouro ficar abaixo disso
     reparar: true,          // repara o equipamento no Blacksmith a cada ida à loja
     resgatarCorreio: true, diaria: true, prey: true,
@@ -44,7 +44,7 @@
     liderGuilda: ['Stornhad', 'Elentari'], // por guilda: o primeiro desta lista que estiver na guilda do personagem lidera as missões // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
-    meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
+    meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed', 'Juggernaut', 'ZERO', 'ZeMarreta'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
@@ -73,6 +73,7 @@
   const save = () => salvarCfg();
   if (!cfg.mig592) { cfg.mig592 = true; if ((cfg.xpMinimoHora ?? 15) === 15) cfg.xpMinimoHora = 30; salvarCfg(); } // v5.9.2: Elentari ficou 2 h a 25%/h sozinha
   if (!cfg.mig593) { cfg.mig593 = true; if (cfg.xpMinimoHora === 30) cfg.xpMinimoHora = 15; for (const n of ['Yuri KC', 'Juggernaut', 'MagoMerDin']) if (Array.isArray(cfg.amigos) && !cfg.amigos.includes(n)) cfg.amigos.push(n); if (Array.isArray(cfg.meus) && !cfg.meus.includes('Juggernaut')) cfg.meus.push('Juggernaut'); salvarCfg(); } // v5.9.3
+  if (!cfg.mig5919) { cfg.mig5919 = true; for (const k of ['meus', 'amigos']) { if (!Array.isArray(cfg[k])) continue; for (const n of (k === 'meus' ? ['Juggernaut', 'ZERO', 'ZeMarreta'] : ['ZERO', 'ZeMarreta'])) if (!cfg[k].includes(n)) cfg[k].push(n); } salvarCfg(); } // v5.9.19: guerreiros da conta de suporte (e o Juggernaut faltava em 'meus')
   if (!cfg.mig5918) { cfg.mig5918 = true; cfg.difMaxSolo = 'facil'; cfg.rotacaoMenorNivel = false; if (!Array.isArray(cfg.foraRotacao)) cfg.foraRotacao = ['HahmedHasheed']; salvarCfg(); } // v5.9.18: solo só até fácil (5 mortes solo em médio); principal (maior nível) joga primeiro; Hasheed fora
   if (!cfg.mig5822) { cfg.mig5822 = true; cfg.durMinima = 0.15; salvarCfg(); } // v5.8.22: reparo só no fim da peça
   if (!cfg.mig5817) { cfg.mig5817 = true; cfg.pausaMorteMin = 2; salvarCfg(); } // v5.8.17
