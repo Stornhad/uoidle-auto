@@ -12,7 +12,10 @@ const logs=w=>JSON.parse(w.localStorage.getItem('uoAuto.log')||'[]').join('\n');
   // 1. morreu no boss: fora da arena, botão Entrar de volta -> entra de novo (não declara fim)
   let w=mk(eu('Stornhad')+'<div class="boss-info"></div><button data-boss-entrar>Enter</button>',{},'12:05');
   w.__uoAuto._setNoBoss(true); let r=await w.__uoAuto._cuidarBoss();
-  t('morte no boss: entra de novo', r===true && w.__uoAuto._estadoBoss().reentradas===1 && /entrando de novo/.test(logs(w)));
+  t('v5.9.22: morreu no boss sem confirmar Spirituality: não reentra', r===false && w.__uoAuto._estadoBoss().reentradas===0 && /não entro de novo/.test(logs(w)));
+  w=mk(eu('Stornhad')+'<div class="boss-info"></div><button data-boss-entrar>Enter</button>',{cfg:{reentrarSemVirtude:true}},'12:05');
+  w.__uoAuto._setNoBoss(true); r=await w.__uoAuto._cuidarBoss();
+  t('morte no boss com reentrarSemVirtude: entra de novo', r===true && w.__uoAuto._estadoBoss().reentradas===1 && /entrando de novo/.test(logs(w)));
   // 2. janela de morte aberta (sem Entrar ainda) logo depois de sair da arena: espera, não acaba
   w=mk(eu('Stornhad')+'<div class="boss-info"></div>',{},'12:05'); w.__uoAuto._setNoBoss(true);
   t('janela de morte aberta: segura o boss', (await w.__uoAuto._cuidarBoss())===true);
