@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.21
+// @version      5.9.22
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -796,7 +796,7 @@
   const grupoConfiavel = () => { const l = liderAtual(); return !!l && (ehMeu(l) || ehAmigo(l) || ehGuilda(l)) && !(LS.get('liderRuim', {})[l] > Date.now() - 60 * 60e3); };
   const BOSSES_DOOM = /abyss?mal horror|shadow knight|impaler|fleshrenderer|darknight creeper|dark father/i;
   const processarMorte = (nome, monstro, xp, nvAntes, nvDepois, simulada, hm) => {
-    if (BOSSES_DOOM.test(monstro || '') || noBoss) { log(`morte no Doom: ${nome} morreu para ${monstro || '?'} (sem perda no Doom: sem pausa, sem contar na caçada)`); return; } // v5.9.18 (jogo 0.148: no Doom não se perde nada e a Compassion continua)
+    if (BOSSES_DOOM.test(monstro || '') || noBoss) { log(`morte no Doom: ${nome} morreu para ${monstro || '?'} (sem perda de XP; a Spirituality acaba e é reativada antes de reentrar)`); return; } // v5.9.18/22 (no Doom não perde XP e a Compassion continua; a Spirituality acaba)
     try { LS.set('t.ultimaMorte.' + nome, Date.now()); } catch {} // v5.9.16: dificuldade ao vivo desce depois de morte
     const tarde = !!hm && (() => { const d = new Date(), [h, m] = hm.split(':').map(Number); return ((d.getHours() * 60 + d.getMinutes()) - (h * 60 + m) + 1440) % 1440 > 2; })(); // v5.9.3: morte vista mais de 2 min depois: só virtudes, sem pausa
     const agora = Date.now();
@@ -1063,7 +1063,12 @@
     if ((nivelPersonagem() || 0) < (cfg.nivelMinBoss ?? 25)) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} (nível ${nivelPersonagem()}) abaixo do nível mínimo ${cfg.nivelMinBoss ?? 25}, não entro`); tentBoss = 99; return false; } // v5.8.12
     if (brt().h === HORA_DF && ticketsDF(nomePersonagem()) != null && ticketsDF(nomePersonagem()) < 5) { if (tentBoss < 99) { log(`Dark Father: ${nomePersonagem()} tem ${ticketsDF(nomePersonagem())}/5 tickets, não entro`); LS.set('t.bossFim', Date.now()); } tentBoss = 99; return false; } // v5.9.18
     if (tentBoss >= 6 || reentradas >= (cfg.reentradasBoss ?? 15)) return false;
-    if (noBoss) { reentradas++; log(`boss: ${nomePersonagem()} morreu, entrando de novo (${reentradas}ª vez)`); }
+    if (noBoss) { /* v5.9.22: no Doom a morte encerra a Spirituality, e morrer sem ela leva uma peça (Stornhad perdeu a studded tunic às 12:02).
+                   Antes de reentrar, reativa as virtudes; se não der, não reentra. */
+      let rv = null; try { rv = await manterVirtudes(false); } catch (e) { if (estaPausado()) throw e; }
+      const faltou = !rv || rv.semOuro || Object.keys(rv.falha || {}).some(v => /spirit|compass/i.test(v));
+      if (faltou && !cfg.reentrarSemVirtude) { log(`boss: ${nomePersonagem()} morreu e não consegui confirmar Compassion/Spirituality: não entro de novo (sem Spirituality a morte leva uma peça)`); tentBoss = 99; return false; }
+      reentradas++; log(`boss: ${nomePersonagem()} morreu, virtudes ok, entrando de novo (${reentradas}ª vez)`); }
     tentBoss++;
     entrar.click(); await sleep(1200);
     const tk = q('[data-boss-tickets-entrar]');
@@ -1762,7 +1767,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.21', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.22', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
