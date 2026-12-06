@@ -17,7 +17,7 @@ for(let i=0;i<6;i++)B.dados['X'+i]={card:null,criaturas:[]};
  t('sessão vazia (—) vira null',A._lerTip('SESSIONS\nSolo\t—\t—\nParty\t—\t—').solo.ult===null);
  const gc=A._lerCriaturas(TIP);t('criaturas do card com dificuldade',gc.length===3&&gc[1].dif==='medio'&&gc[2].dif==='dificil');
  t('solo evita elementais',A._soloEvita('ELEMENTALS','trivial','airelemental'));
- t('solo evita Orc difícil (Orcish Mage)',A._soloEvita('ORCS','dificil','orc')&&!A._soloEvita('ORCS','medio','orc'));
+ t('solo evita Orc em qualquer dificuldade (v5.9.18) e Rat médio não',A._soloEvita('ORCS','dificil','orc')&&A._soloEvita('ORCS','trivial','orc')&&!A._soloEvita('RATS','medio','rat'));
  t('sem dados do card: família inteira (Spectre bloqueia undead trivial)',A._soloEvita('UNDEAD','trivial','zombie'));
  w=mk('',{bestiario:B,mobsCard:{zombie:[{nome:'Zombie',dif:'trivial'},{nome:'Ghoul',dif:'medio'},{nome:'Wraith',dif:'dificil'}]}});
  t('com dados do card: zombie trivial liberado, difícil bloqueado (Wraith)',!w.__uoAuto._soloEvita('UNDEAD','trivial','zombie')&&w.__uoAuto._soloEvita('UNDEAD','dificil','zombie'));
