@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.19
+// @version      5.9.20
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -44,6 +44,9 @@
     liderGuilda: ['Stornhad', 'Elentari'], // por guilda: o primeiro desta lista que estiver na guilda do personagem lidera as missões // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
     cacaFixa: null,         // ex.: { monstro: 'ratman', dif: 'facil' } — força a caçada (null = escolha automática)
     personagemGauntlet: null, // nome do personagem que faz os bosses nesta conta (null = o de maior nível)
+    lideresDupla: ['Elentari', 'Juggernaut', 'ZERO', 'ZeMarreta'], // v5.9.20: guerreiros abrem a própria caçada para o parceiro de outra conta entrar (personagens seus têm prioridade na escolha de grupo)
+    difMaxDuoProprio: 'medio', // v5.9.20: dupla de personagens seus (com guerreiro): até médio; com 3+ a dificuldade ao vivo sobe
+    esperaGrupoUsuarioMin: 15, // v5.9.20: grupo escolhido por você parado: espera 15 min antes de sair (antes 5)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed', 'Juggernaut', 'ZERO', 'ZeMarreta'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
@@ -651,6 +654,7 @@
 
   const ehMeu = n => (cfg.meus || []).some(a => a.toLowerCase() === String(n || '').trim().toLowerCase());
   const rankMeu = n => { const i = (cfg.meus || []).findIndex(a => a.toLowerCase() === String(n || '').trim().toLowerCase()); return i < 0 ? 99 : i; };
+  const lideraDupla = () => (cfg.lideresDupla || []).includes(nomePersonagem()) && Date.now() - LS.get('t.duplaDesiste.' + nomePersonagem(), 0) > 60 * 60e3;
   const temMeuNoGrupo = () => { const p = cardsGrupo().map(nomeCard).join('\n') || q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
   const temAmigoNoGrupo = () => { const p = cardsGrupo().map(nomeCard).join('\n') || q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
 
@@ -1258,7 +1262,8 @@
           if (!conhecido && Date.now() - cidadeDesde > 120e3) { if (ld) { const lr = LS.get('liderRuim', {}); lr[ld] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`líder ${ld || '?'} na cidade há 2 min sem caçar: saindo do grupo (ignorado por 1 h)`); cidadeDesde = null; ociosoDesde = null; await sleep(1000); return; }
         } else cidadeDesde = null; }
       ociosoDesde ??= Date.now();
-      if (Date.now() - ociosoDesde > 300e3) { const ugr = LS.get('ultimoGrupo', {}); if (ugr.lider && !ehMeu(ugr.lider)) { const lr = LS.get('liderRuim', {}); lr[ugr.lider] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`grupo parado há 5 min, saindo${ugr.lider ? ' (' + ugr.lider + ' ignorado por 1 h)' : ''}`); ociosoDesde = null; await sleep(1000); }
+      { const limMin = grupoDoUsuario() ? (cfg.esperaGrupoUsuarioMin ?? 15) : 5; // v5.9.20: grupo escolhido por você espera mais (o líder pode estar reabastecendo)
+        if (Date.now() - ociosoDesde > limMin * 60e3) { const ugrL = liderAtual() || LS.get('ultimoGrupo', {}).lider; /* v5.9.20: era o último grupo pedido pelo script (ignorou o Vert estando no grupo do ast) */ if (ugrL && !ehMeu(ugrL)) { const lr = LS.get('liderRuim', {}); lr[ugrL] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`grupo parado há ${limMin} min, saindo${ugrL ? ' (' + ugrL + ' ignorado por 1 h)' : ''}`); ociosoDesde = null; await sleep(1000); } }
       return;
     }
     cidadeDesde = null; // fora de grupo: zera o relógio do líder na cidade
@@ -1279,6 +1284,8 @@
         try { await coletarSessoes(); } catch (e) { if (estaPausado()) throw e; } } }
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
       let g = await escolherGrupoTodas(nivel);
+      if (g && !g.meu && lideraDupla()) { if (Date.now() - LS.get('t.logDupla', 0) > 10 * 60e3) { LS.set('t.logDupla', Date.now()); log(`líder de dupla: ${nomePersonagem()} abre a própria caçada para o parceiro entrar (em vez do grupo de ${g.lider})`); } g = null; falhas = cfg.tentativasAntesDeAbrir; } // v5.9.20
+      if (!g && lideraDupla()) { /* abre a própria abaixo */ } else
       if (!g) { g = await escolherGrupoTodas(nivel, false, true); if (g) g.amplo = true; if (g) log('busca ampla: nenhum grupo no nível ideal, aceitando um mais fácil antes de caçar sozinho'); } // v5.8.22: caçar sozinho é o último recurso
       // v5.9.2: qualquer grupo (mesmo a 2) vale mais que caçar sozinho: a regra da v5.9.1 (abrir a própria se rendesse mais) saiu
       if (g) {
@@ -1576,7 +1583,8 @@
       }
       /* v5.9.15: caçando na própria caçada com menos de 3 pessoas: a lista pública só aparece fora da caçada, então a cada 15 min sai da própria
          e deixa o ciclo normal procurar grupo (missão > XP); sem grupo adequado, reabre a própria caçada (agora no nível certo) */
-      if (cacando() && souLider() && tamanhoGrupo() < 3 && !noBoss && !janelaBoss() && Date.now() - LS.get('t.trocarParaGrupo', 0) > (cfg.buscaGrupoMin ?? 15) * 60e3) {
+      if (cacando() && souLider() && lideraDupla() && tamanhoGrupo() < 2 && Date.now() - LS.get('t.trocarParaGrupo', 0) > 30 * 60e3) { LS.set('t.duplaDesiste.' + nome, Date.now()); log(`líder de dupla: ${nome} sozinho há 30 min, nenhum parceiro entrou: procuro grupos públicos por 1 h`); } // v5.9.20
+      if (cacando() && souLider() && tamanhoGrupo() < 3 && !(lideraDupla() || temMeuNoGrupo()) && !noBoss && !janelaBoss() && Date.now() - LS.get('t.trocarParaGrupo', 0) > (cfg.buscaGrupoMin ?? 15) * 60e3) {
         LS.set('t.trocarParaGrupo', Date.now()); log(`caçada própria com ${tamanhoGrupo()} pessoa(s): saindo para procurar um grupo público melhor`);
         falhas = 0; await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); } return;
       }
@@ -1587,7 +1595,8 @@
           if (n >= 3) { if (!LS.get('t.grupo3', 0)) LS.set('t.grupo3', Date.now()); } else LS.set('t.grupo3', 0);
           const estavel = n >= 3 && Date.now() - LS.get('t.grupo3', 0) > 2 * 60e3, morteRecente = Date.now() - LS.get('t.ultimaMorte.' + nome, 0) < 10 * 60e3;
           const ok = d => { const r = recEfetivo(cs.fam, d, estavel && !morteRecente ? n : 1); if (r == null) return false;
-            return estavel && !morteRecente ? r <= nv + cfg.margemGrupo : (r <= tetoSolo(nv) && difsSolo().includes(d) && !soloEvita(cs.fam, d)); };
+            const duoMeu = n === 2 && temMeuNoGrupo() && !morteRecente; // v5.9.20: tank + parceiro meus: até médio
+            return estavel && !morteRecente ? r <= nv + cfg.margemGrupo : (r <= tetoSolo(nv) && (duoMeu ? DIFS.indexOf(d) <= DIFS.indexOf(cfg.difMaxDuoProprio || 'medio') : difsSolo().includes(d)) && !soloEvita(cs.fam, d)); };
           const alvoD = DIFS.filter(ok).sort((a, b) => xpLeva(cs.fam, b) * 60 / difInfo(b).volta - xpLeva(cs.fam, a) * 60 / difInfo(a).volta)[0];
           await abrirCaca(); await sleep(400); try { await lerDifInfo(); } catch (e) { if (estaPausado()) throw e; }
           const atual = q('.hunt-niveis-vivos .hunt-nivel[aria-pressed="true"], .hunt-niveis-vivos .hunt-nivel.chrome-btn-active')?.dataset.nivel;
@@ -1679,7 +1688,7 @@
     if (parado) motivos.push('15 min sem caçar');
     // bug do jogo: membro no grupo, mas o botão de teleporte/entrar na caçada não aparece. F5 resolve.
     const membroParado = q('.chrome-id-boss') && emGrupo() && !souLider() && !cacando() && !noBoss && !comprando && !janelaBoss() && !energiaZerada() && !descansando() && !filaRecente();
-    if (membroParado) { membroParadoDesde ??= Date.now(); if (Date.now() - membroParadoDesde > 4 * 60e3) motivos.push('no grupo há 4 min sem entrar na caçada'); } else membroParadoDesde = null;
+    if (membroParado) { membroParadoDesde ??= Date.now(); if (Date.now() - membroParadoDesde > (grupoDoUsuario() ? (cfg.esperaGrupoUsuarioMin ?? 15) : 4) * 60e3) motivos.push('no grupo há 4 min sem entrar na caçada'); } else membroParadoDesde = null;
     if (!motivos.length) return;
     LS.set('ultimoReload', Date.now());
     log('recarregando: ' + motivos.join(', '));
