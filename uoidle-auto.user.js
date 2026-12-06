@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.23
+// @version      5.9.24
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -394,7 +394,7 @@
   const listaDeCompras = (sup) => {
     const l = listaDeCompras0(sup), tx = taxas(), pz = peso();
     // bandagem no fim: compra garantida (mesmo com a mochila pesada ou sem consumo medido) — é o que mantém vivo
-    if (!jogoCuida('bandage') && (sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
+    if (!jogoCuida('bandage') && usaBandagem() && (sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
       const qtd = Math.min(Math.max(100, Math.round((tx.bandage || 0) * 3)), Math.floor((pz.max - pz.atual - 2) / 0.1));
       if (qtd >= 10) l.push({ k: 'bandage', npc: 'reagents', id: 'bandage', qtd, essencial: true, atual: sup.bandage.qtd });
     }
@@ -413,7 +413,9 @@
     return l.filter(x => x.qtd >= 10);
   };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
+  const usaBandagem = () => classeEfetiva() !== 'mage';
   const precisaRepor = (sup, soEssencial) => {
+    if (sup && !usaBandagem()) { sup = { ...sup }; delete sup.bandage; } // v5.9.24: mago não usa bandagem (Stornhad saiu da caçada e comprou 91)
     const tx = taxasArma();
     { const m = municaoDaArma(); if (m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30) return true; } // v5.9.18: sem munição da arma na mão = volta para comprar
     return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
@@ -1770,7 +1772,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.23', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.24', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
