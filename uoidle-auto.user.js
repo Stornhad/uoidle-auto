@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.20
+// @version      5.9.21
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -170,7 +170,7 @@
     // 1º: caçada de missão aberta da guilda que caiba no nível (card com o nome de uma criatura da missão)
     const cards = [...document.querySelectorAll('.hunt-card[data-monstro]')].map(c => c.dataset.monstro);
     let bestM = null;
-    for (const cr of criaturasMissao()) {
+    for (const cr of (nivel >= (cfg.nivelMinMissaoSolo ?? 30) ? criaturasMissao() : [])) { // v5.9.21: abaixo do 30, missão só em grupo (ZeMarreta abria Ratman trivial sozinho)
       const card = slug(cr); if (cards.length && !cards.includes(card)) continue;
       const fam = familiaDoMonstro(cr); if (!fam) continue;
       for (const dif of difsSolo()) {
@@ -520,7 +520,7 @@
         let b = null;
         for (let i = 0; i < 45 && !b; i++) { await sleep(1000); b = qa('button').find(x => !velhos.has(x) && /^(Collect|Coletar|Harvest|Colher)\b/i.test(x.innerText.trim())); }
         const qtdCol = +((b?.innerText || '').match(/^(?:Collect|Coletar|Harvest|Colher)\s+(\d+)/i) || [])[1] || 0;
-        if (b && !b.disabled && qtdCol > 0) { b.click(); await sleep(1200); log(`${role}: ${b.innerText.trim()}`); }
+        if (b && !b.disabled && qtdCol > 0) { const txtCol = b.innerText.trim(); b.click(); await sleep(1200); log(`${role}: ${txtCol}`); } // v5.9.21: texto antes do clique (depois vira 'Collect 0')
         else log(`${role}: nada a coletar${b ? ` (${b.innerText.trim().slice(0, 40)}${b.disabled ? ', bloqueado' : ''})` : ' (botão não encontrado)'}`);
         b?.closest('[class*=gump],[class*=janela],[class*=mina],[class*=fazenda]')?.querySelector('.gump-frame-close')?.click(); await sleep(300);
       } catch (e) { log(`coleta ${role} falhou: ${e.message}`); }
@@ -622,15 +622,25 @@
     const tag = (g.querySelector('.guilda-sigla')?.innerText || '').replace(/[\[\]\s]/g, '') || null;
     q('[data-guilda-sub="membros"]')?.click(); await sleep(800);
     const membros = qa('.guilda-membro-nome').map(e => e.innerText.trim());
+    /* v5.9.21: quem está online (para disparar a reavaliação de grupo). A marcação exata da lista ainda não é conhecida: procura 'online' na linha */
+    const linhaMembro = e => e.closest('[class*=membro]:not(.guilda-membro-nome)') || e.parentElement;
+    const online = qa('.guilda-membro-nome').filter(e => { const r = linhaMembro(e); return !!r && (/(^|[\s-])(online|is-online|on)($|\s)/i.test(r.className) || !!r.querySelector('[class*=online]:not([class*=offline])')); }).map(e => e.innerText.trim());
+    if (LS.get('diag.guilda', '') !== hoje()) { LS.set('diag.guilda', hoje()); const r0 = qa('.guilda-membro-nome')[0]; if (r0) log(`diag guilda: linha de membro '${(linhaMembro(r0)?.className || '').slice(0, 80)}', ${online.length} online detectados`); }
     q('[data-guilda-sub="missoes"]')?.click(); await sleep(1000);
     const missoes = qa('[data-guilda-missao]').map(e => {
       const linha = e.innerText.split('\n').find(l => l.includes(':') && l.includes(',')) || '';
-      return { id: e.getAttribute('data-guilda-missao'), feita: e.classList.contains('feita'), criaturas: linha.split(':').slice(1).join(':').split(',').map(x => x.trim()).filter(Boolean) };
+      const pg = (e.innerText.match(/(\d[\d.,]*)\s*\/\s*(\d[\d.,]*)/) || []).slice(1).map(x => +x.replace(/[.,]/g, '')); // v5.9.21: progresso, se a janela mostrar
+      return { id: e.getAttribute('data-guilda-missao'), feita: e.classList.contains('feita'), criaturas: linha.split(':').slice(1).join(':').split(',').map(x => x.trim()).filter(Boolean), prog: pg.length === 2 ? pg : null };
     });
+    if (LS.get('diag.missao', '') !== hoje()) { const m0 = qa('[data-guilda-missao]').find(e => !e.classList.contains('feita')); if (m0) { LS.set('diag.missao', hoje()); log(`diag missão: '${m0.innerText.replace(/\s+/g, ' ').slice(0, 140)}'`); } }
+    { /* v5.9.21: gatilhos da reavaliação: a missão da caçada atual terminou; alguém da guilda ficou online */
+      const ant = guilda(), ug = LS.get('ultimoGrupo', {}), famAtual = LS.get('cacaDoScript', {}).fam;
+      const abertasFam = new Set(missoes.filter(m => !m.feita).flatMap(m => m.criaturas).map(familiaDoMonstro).filter(Boolean));
+      if (ug.missao && famAtual && ant.t && !abertasFam.has(famAtual)) LS.set('gatilhoReavaliar', { motivo: 'missão concluída', t: Date.now() });
+      else { const novos = Array.isArray(ant.online) ? online.filter(n => n !== nomePersonagem() && !ehMeu(n) && !ant.online.includes(n)) : []; if (ant.t && Date.now() - ant.t < 90 * 60e3 && novos.length) LS.set('gatilhoReavaliar', { motivo: `${novos.slice(0, 3).join(', ')} ficou online`, t: Date.now() }); } }
     g.querySelector('.gump-frame-close')?.click();
-    LS.set('guilda.' + nomePersonagem(), { tag, membros, missoes, t: Date.now() });
-    const abertas = missoes.filter(m => !m.feita).map(m => m.id);
-    log(`guilda ${tag || '?'}: ${membros.length} membros; missões abertas: ${abertas.join(', ') || 'nenhuma'}`);
+    LS.set('guilda.' + nomePersonagem(), { tag, membros, online, missoes, t: Date.now() });
+    log(`guilda ${tag || '?'}: ${membros.length} membros${online.length ? ` (${online.length} online)` : ''}; missões abertas: ${missoes.filter(m => !m.feita).map(m => m.id + (m.prog ? ` ${m.prog[0]}/${m.prog[1]}` : '')).join(', ') || 'nenhuma'}`);
   };
   const ehGuilda = nome => !!nome && guilda().membros.some(m => m.toLowerCase() === String(nome).trim().toLowerCase());
   /* v5.9.7: missão da guilda DO PERSONAGEM (SA, SA2…) ainda aberta hoje = prioridade sobre o XP; todas feitas = XP primeiro */
@@ -689,6 +699,7 @@
     LS.set('ultimaTroca', Date.now());
     await reabastecer('antes de trocar de personagem');
     if (Date.now() - LS.get('t.coleta', 0) > 60 * 60e3) await coletarWorkers(); // v5.9.2
+    { const ld = emGrupo() && !souLider() ? liderAtual() : null; if (ld && !ehMeu(ld)) { LS.set('herdarGrupo', { lider: ld, usuario: !!grupoDoUsuario(), t: Date.now() }); log(`o próximo personagem tenta herdar o grupo de ${ld}`); } } // v5.9.21
     log(`energia de ${nome} zerada: trocando de personagem`);
     LS.set('escolher', true);
     await sairDoPersonagem();
@@ -741,6 +752,9 @@
   // Entra sozinho se a conta tiver um personagem só (após recarregar)
   const entrarPersonagem = async () => {
     const botoes = qa('button.char-enter'); if (!botoes.length) return;
+    { const ev = LS.get('esperarVisivel', 0); // v5.9.21: depois de 2 carregamentos presos, não entra no mundo com a janela escondida (não gasta energia à toa)
+      if (ev && Date.now() - ev < 6 * 36e5 && !(document.hasFocus() && !document.hidden) && Date.now() - LS.get('t.tentaEntrar', 0) < 30 * 60e3) { badge('janela escondida: aguardando ficar em primeiro plano para entrar (ou 30 min)'); return; }
+      if (ev) LS.set('t.tentaEntrar', Date.now()); }
     const chars = botoes.map(b => { const t = b.innerText.split('\n').map(x => x.trim()).filter(Boolean); return { b, nome: t.find(x => !/^#|^Level|^Nível|^Enter$|^Entrar$/i.test(x) && !/^(Mage|Warrior|Ranger|Archer|Paladin|Berserker|Necromancer|Spellweaver|Mago|Guerreiro|Arqueiro)$/i.test(x)), classe: (t.find(x => /^(Mage|Warrior|Ranger|Archer|Paladin|Berserker|Necromancer|Spellweaver|Mago|Guerreiro|Arqueiro)$/i.test(x)) || '').toLowerCase(), nivel: +((t.find(x => /^(Level|Nível)/i.test(x)) || '').replace(/\D/g, '')) }; });
     LS.set('chars', chars.map(c => ({ nome: c.nome, nivel: c.nivel, classe: c.classe })));
     let alvo = chars[0];
@@ -880,7 +894,7 @@
   /* v5.8.21: o log do jogo é da CONTA, não do personagem. Guardo quando cada personagem entrou para saber de quem é cada morte (antes a morte da Elentari às 19:41 foi lida pelo Hasheed às 19:42 e atribuída a ele). */
   const registrarSessao = nome => { if (!nome) return; const ss = LS.get('sessoes', []); if (ss.length && ss[ss.length - 1].n === nome) return; ss.push({ n: nome, t: Date.now() }); LS.set('sessoes', ss.filter(x => Date.now() - x.t < 48 * 36e5).slice(-40)); };
   const donoDaMorte = tm => { const ss = LS.get('sessoes', []); let dono = null; for (const x of ss) if (x.t <= tm + 30e3) dono = x.n; return dono; };
-  const hmParaTs = hm => { const [h, mi] = hm.split(':').map(Number); const d = new Date(); d.setHours(h, mi, 0, 0); if (d.getTime() > Date.now() + 60e3) d.setDate(d.getDate() - 1); return d.getTime(); };
+  const hmParaTs = hm => { const [h, mi] = hm.split(':').map(Number); const d = new Date(); d.setHours(h, mi, 0, 0); if (d.getTime() > Date.now() + 20e3) d.setDate(d.getDate() - 1); return d.getTime(); }; // v5.9.21: 60 s → 20 s (linha de ontem '09:33' lida às 09:32 virava 'agora')
   const marcarPendentes = (lista, tMorte, origem, nome = nomePersonagem()) => {
     if (!nome) return;
     const p = pendVirt(nome) || { lista: [], desde: tMorte, tent: 0 };
@@ -1071,8 +1085,8 @@
   const pedidos = new Map();
   let pedidoPendente = null, falhas = 0, ociosoDesde = null, cidadeDesde = null;
 
-  const escolherGrupo = (nivel, soAmigos, amplo) => {
-    const cards = qa('.hunt-lfg-card').map(c => {
+  /* v5.9.21: leitura de um card de grupo público (antes dentro de escolherGrupo): usada também na reavaliação */
+  const infoCard = c => {
       const lider = c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim();
       const [n, lim] = (c.querySelector('.hunt-lfg-vagas')?.innerText || '0/6').split('/').map(Number);
       const regras = c.querySelector('.hunt-lfg-regras')?.innerText || '';
@@ -1094,8 +1108,11 @@
       { const nn = nomePersonagem(), hh = LS.get('xp.hist', []).filter(h => h.nome === nn && h.fam === fam && Date.now() - h.ts < 24 * 36e5 && (h.min || 0) >= 10 && (h.grupo || 1) >= 2);
         const minT = hh.reduce((a, h) => a + h.min, 0); if (fam && minT >= 20) { const porH = hh.reduce((a, h) => a + h.ganho, 0) / minT * 60, ref = cfg.xpRefHora ?? 60; xph *= Math.max(0.03, Math.min(1.5, Math.pow(porH / ref, 1.5))); /* v5.9.16: medição ruim pesa mais (a estimativa por leva infla dificuldades altas) */ } }
       const usuario = (() => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.lider === lider && gu.nome === nomePersonagem() && Date.now() - gu.t < 12 * 36e5; })(); // v5.9.3
-      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario };
-    }).filter(x => !soAmigos || x.amigo)
+      const herdado = (() => { const h = LS.get('herdarGrupo', null); return !!h && h.lider === lider && Date.now() - h.t < 30 * 60e3; })(); // v5.9.21
+      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado };
+  };
+  const escolherGrupo = (nivel, soAmigos, amplo) => {
+    const cards = qa('.hunt-lfg-card').map(infoCard).filter(x => !soAmigos || x.amigo)
       .filter(x => x.meu || x.n >= 2 || !soloEvita(x.fam, x.dif, slug(x.monstro || ''))) // v5.9: grupo de 2 (o líder + eu) é caçada solo: sem elementais nem magos
       .filter(x => !x.offline)
       .filter(x => x.meu || !(LS.get('famFraca.' + nomePersonagem(), {})[familiaDoMonstro(x.monstro)] > Date.now() - 60 * 60e3)) // v5.8.22: família que rendeu pouco na última hora
@@ -1103,7 +1120,7 @@
       .filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
       .filter(x => x.botao && x.n < x.lim
       && (x.amigo ? (cfg.amigosSemLimite || (x.rec != null && x.rec <= nivel + cfg.margemGrupo + 10)) : (x.rec != null && x.rec <= nivel + cfg.margemGrupo))
-      && (x.meu || x.usuario || (x.missao && missoesPendentes()) || x.rec == null || x.rec >= nivel - (amplo ? 30 : x.n >= 3 ? (cfg.abaixoGrupo ?? 15) : (cfg.abaixoMax ?? 12))) /* v5.9.4: volta o piso de 15 abaixo para grupos 3+ (na v5.9.3 sem piso entrou em Skeleton fácil rec 15 com nível 31); a SAÍDA por fácil demais continua desligada */ // grupo fácil demais rende pouco (só seus personagens são exceção); busca ampla (v5.8.22) aceita até 30 abaixo
+      && (x.meu || x.usuario || x.herdado || (x.missao && missoesPendentes()) || x.rec == null || x.rec >= nivel - (amplo ? 30 : x.n >= 3 ? (cfg.abaixoGrupo ?? 15) : (cfg.abaixoMax ?? 12))) /* v5.9.4: volta o piso de 15 abaixo para grupos 3+ (na v5.9.3 sem piso entrou em Skeleton fácil rec 15 com nível 31); a SAÍDA por fácil demais continua desligada */ // grupo fácil demais rende pouco (só seus personagens são exceção); busca ampla (v5.8.22) aceita até 30 abaixo
       && !(nivel < (cfg.nivelProtecao || 0) && x.dif && DIFS.indexOf(x.dif) > DIFS.indexOf(cfg.difMaxProtegido || 'medio')) // personagem novo: nada pesado
       && !(pedidos.get(x.lider) > Date.now() - (x.amigo ? 2 : 10) * 60e3)
       && (x.meu || !(LS.get('liderRuim', {})[x.lider] > Date.now() - (x.amigo ? 30 : 60) * 60e3)) // não aceitou / grupo parado: ignora por 1 h (guilda/amigo: 30 min, v5.9.3)
@@ -1135,7 +1152,7 @@
   /* v5.9: meus > guilda/amigos > grupo com 3+ (segurança) > maior XP esperado > missão > mais gente > mais difícil */
   const ordemGrupos = (a, b) => cfg.prioridadeXP === false
     ? (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
-    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || ((b.n >= 3) - (a.n >= 3)) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.3) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.3) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = +30% no XP esperado, não prioridade absoluta
+    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || ((b.n >= 3) - (a.n >= 3)) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.3) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.3) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = +30% no XP esperado, não prioridade absoluta
   /* v5.8.22: a lista de grupos públicos tem páginas (8 por vez). Percorre todas, escolhe o melhor e volta à página dele. */
   const pagBtns = () => [...(q('[data-hunt-lfg-paginas]')?.querySelectorAll('button') || [])];
   const irPrimeiraPagina = async () => { for (let i = 0; i < 20; i++) { const b = pagBtns()[0]; if (!b || b.disabled) return; b.click(); await sleep(250); } };
@@ -1240,6 +1257,30 @@
     return true;
   };
 
+  /* v5.9.21 REAVALIAÇÃO DE GRUPO: sai só da caçada (fica no grupo), olha os grupos públicos e troca se o melhor render >= 1,5x o atual
+     (estimativa do card corrigida pelo que o personagem mediu). Disparada por missão concluída, alguém da guilda online ou a cada 45 min. */
+  const reavaliarGrupo = async motivo => {
+    const nivel = nivelPersonagem(), ld = liderAtual(); if (!nivel || !ld) return;
+    const ug = LS.get('ultimoGrupo', {}), famAtual = LS.get('cacaDoScript', {}).fam;
+    const naMissao = !!ug.missao && missoesPendentes() && criaturasMissao().some(cr => familiaDoMonstro(cr) === famAtual);
+    log(`reavaliando o grupo de ${ld} (${motivo}): saio da caçada sem sair do grupo`);
+    await sairDaCacaEsperar(); await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
+    let atual = null, g = null;
+    try { const c = await acharCard(ld); if (c) atual = infoCard(c); g = await escolherGrupoTodas(nivel); }
+    catch (e) { if (estaPausado()) throw e; log('reavaliação falhou: ' + e.message); }
+    const fator = cfg.reavaliarFator ?? 1.5, k = x => Math.round((x || 0) / 1000);
+    const melhor = g && g.lider !== ld && (!naMissao || g.missao) && (atual?.xph ? g.xph >= fator * atual.xph : motivo === 'missão concluída' && g.xph > 0);
+    if (melhor && emGrupo() && liderAtual() === ld) {
+      log(`reavaliação: troco ${ld}${atual?.xph ? ` (~${k(atual.xph)}K/h)` : ''} por ${g.lider}: ${g.monstro}/${g.dif} ~${k(g.xph)}K/h${g.missao ? ' [missão]' : ''}`);
+      const lr = LS.get('liderRuim', {}); lr[ld] = Date.now(); LS.set('liderRuim', lr);
+      LS.set('herdarGrupo', { lider: g.lider, usuario: false, t: Date.now() });
+      await sairDoGrupo(); ociosoDesde = null; falhas = 0; return;
+    }
+    if (motivo === 'missão concluída') LS.set('ultimoGrupo', { ...ug, missao: false }); // não redispara a cada leitura da guilda
+    log(`reavaliação: fico com ${ld}${g && g.lider !== ld ? ` (melhor opção: ${g.lider} ~${k(g.xph)}K/h${atual?.xph ? ` vs ~${k(atual.xph)}K/h aqui` : ''})` : ' (nenhum grupo melhor)'}`);
+    if (emGrupo()) { await sleep(500); qa('.party-tp-lider')[0]?.click(); await sleep(1500); btnTxt(/^(Teleport|Teleportar)$/)?.click(); log('voltando ao grupo'); }
+  };
+
   const cuidarCaca = async () => {
     if (!cfg.grupoPublico || energiaZerada()) return;
     const nivel = nivelPersonagem(); if (!nivel) return;
@@ -1284,7 +1325,7 @@
         try { await coletarSessoes(); } catch (e) { if (estaPausado()) throw e; } } }
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
       let g = await escolherGrupoTodas(nivel);
-      if (g && !g.meu && lideraDupla()) { if (Date.now() - LS.get('t.logDupla', 0) > 10 * 60e3) { LS.set('t.logDupla', Date.now()); log(`líder de dupla: ${nomePersonagem()} abre a própria caçada para o parceiro entrar (em vez do grupo de ${g.lider})`); } g = null; falhas = cfg.tentativasAntesDeAbrir; } // v5.9.20
+      if (g && !g.meu && lideraDupla() && !(g.amigo && g.n >= 3) && !g.herdado && !g.usuario) { if (Date.now() - LS.get('t.logDupla', 0) > 10 * 60e3) { LS.set('t.logDupla', Date.now()); log(`líder de dupla: ${nomePersonagem()} abre a própria caçada para o parceiro entrar (em vez do grupo de ${g.lider})`); } g = null; falhas = cfg.tentativasAntesDeAbrir; } // v5.9.20
       if (!g && lideraDupla()) { /* abre a própria abaixo */ } else
       if (!g) { g = await escolherGrupoTodas(nivel, false, true); if (g) g.amplo = true; if (g) log('busca ampla: nenhum grupo no nível ideal, aceitando um mais fácil antes de caçar sozinho'); } // v5.8.22: caçar sozinho é o último recurso
       // v5.9.2: qualquer grupo (mesmo a 2) vale mais que caçar sozinho: a regra da v5.9.1 (abrir a própria se rendesse mais) saiu
@@ -1292,6 +1333,7 @@
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
         LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, rec: g.rec, nome: nomePersonagem(), t: Date.now(), amplo: !!g.amplo });
+        if (g.herdado) { const h = LS.get('herdarGrupo', {}); if (h.usuario) LS.set('grupoUsuario', { lider: g.lider, nome: nomePersonagem(), t: Date.now() }); LS.set('herdarGrupo', null); log(`herdando o grupo de ${g.lider}${h.usuario ? ' (escolhido por você: continua protegido)' : ''}`); } // v5.9.21
         LS.set('cacaDoScript', { fam: familiaDoMonstro(g.monstro) || g.monstro, nome: nomePersonagem(), t: Date.now() });
         log(`pediu grupo de ${g.lider}${g.meu ? ' (meu personagem)' : g.daGuilda ? ' (guilda)' : g.amigo ? ' (amigo)' : ''}${g.missao ? ' [missão]' : ''}: ${g.monstro}/${g.dif} rec ${g.rec ?? '?'} (${g.n}/${g.lim})${g.xph ? `, ~${Math.round(g.xph / 1000)}K XP/h esperado` : ''}`);
         return;
@@ -1429,7 +1471,7 @@
       if (await cuidarBoss()) { ultimoProgresso = Date.now(); return; }
       if (noBoss) { noBoss = false; LS.set('t.bossFim', Date.now()); log('boss terminou'); ociosoDesde = Date.now() - 20e3; await reabastecer('depois do boss'); if (Date.now() - LS.get('t.coleta', 0) > 60 * 60e3) await coletarWorkers(); }
       if (!bestiarioPronto() && Date.now() - ultimaLeitura > 5 * 60e3) { ultimaLeitura = Date.now(); await lerBestiario(); return; } // v5.9.6: era 30 min (a VIP ficou 20 min parada em 04/12)
-      const nome = nomePersonagem(); if (nome) { LS.set('ativo', nome); registrarSessao(nome); }
+      const nome = nomePersonagem(); if (nome) { LS.set('ativo', nome); registrarSessao(nome); if (LS.get('esperarVisivel', 0) || LS.get('carregPreso', null)) { if (q('.chrome-id-boss') && !/Placing .* in the world|Colocando .* no mundo/i.test(q('main')?.innerText || '')) { LS.set('esperarVisivel', 0); LS.set('carregPreso', null); } } }
       if (nome && Date.now() - LS.get('t.tickets', 0) > 60e3) { LS.set('t.tickets', Date.now()); try { lerTickets(); } catch {} }
       if (nome && (LS.get('energiaLog', {}).n !== nome || Date.now() - LS.get('energiaLog', {}).t > 60 * 60e3) && energiaMin() != null) { LS.set('energiaLog', { n: nome, t: Date.now() }); log(`energia de ${nome}: ${Math.floor(energiaMin() / 60)}h${String(energiaMin() % 60).padStart(2, '0')}`); } // v5.9.18: para medir gasto e recarga
       { const nvAtual = nivelPersonagem(); if (nome && nvAtual) { const cs = LS.get('chars', []), c = cs.find(x => x.nome === nome); if (c && c.nivel !== nvAtual) { c.nivel = nvAtual; LS.set('chars', cs); } } } // v5.8: o ranking do boss usa o nível de agora, não o da última tela de personagens
@@ -1507,7 +1549,13 @@
           if (estavaEmGrupo && emGrupo()) { await sleep(800); qa('.party-tp-lider')[0]?.click(); await sleep(1500); btnTxt(/^(Teleport|Teleportar)$/)?.click(); log('voltando ao grupo'); }
           return; } }
       if (cfg.coletarWorkers && !temVip() && !emGrupo() && Date.now() - LS.get('t.coleta', 0) > 3 * 36e5) { LS.set('t.coleta', Date.now()); await sairDaCacaEsperar(); await coletarWorkers(); return; } // com VIP a coleta é automática (antes isto travava a conta VIP fora de grupo)
-      if ((cfg.guildaPrioridade || cfg.focarMissoes) && Date.now() - LS.get('t.guilda.' + nome, 0) > 20 * 60e3 && !(cacando() && emGrupo() && !souLider() && guilda().t)) { LS.set('t.guilda.' + nome, Date.now()); await lerGuilda(); return; }
+      if ((cfg.guildaPrioridade || cfg.focarMissoes) && Date.now() - LS.get('t.guilda.' + nome, 0) > 20 * 60e3) { /* v5.9.21: relê também caçando no grupo de outro (a noite toda no Lizardman sem saber se a missão tinha acabado) */ LS.set('t.guilda.' + nome, Date.now()); await lerGuilda(); return; }
+      if (cfg.reavaliarGrupo !== false && nome && cacando() && emGrupo() && !souLider() && !grupoDoUsuario() && !janelaBoss() && !noBoss && !semProtecao() && !temMeuNoGrupo()) {
+        const { h, m } = brt(), pertoBoss = HORAS_BOSS.includes((h + 1) % 24) && m >= 45;
+        const gat = LS.get('gatilhoReavaliar', null), ult = LS.get('t.reavaliar.' + nome, 0), entrou = LS.get('ultimoGrupo', {}).t || 0;
+        const motivo = gat && Date.now() - gat.t < 30 * 60e3 && Date.now() - ult > 10 * 60e3 ? gat.motivo
+          : Date.now() - ult > (cfg.reavaliarMin ?? 45) * 60e3 && Date.now() - entrou > 30 * 60e3 ? 'checagem periódica' : null;
+        if (motivo && !pertoBoss) { LS.set('t.reavaliar.' + nome, Date.now()); LS.set('gatilhoReavaliar', null); await reavaliarGrupo(motivo); return; } } // v5.9.21
       // Missão nova da guilda: o líder da guilda troca a caçada; os outros membros seguem o grupo dele
       if (cfg.focarMissoes && !cfg.cacaFixa && cacando() && Date.now() - LS.get('t.missaoTroca', 0) > 10 * 60e3 && Date.now() - LS.get('t.missaoCheck', 0) > 2 * 60e3) {
         LS.set('t.missaoCheck', Date.now()); // checa no máximo a cada 2 min (abrir janelas a cada 5 s travava a tela)
@@ -1683,13 +1731,16 @@
     const motivos = [];
     if (carregandoDesde && Date.now() - carregandoDesde > 5 * 60e3) motivos.push('carregamento preso');
     if (Date.now() - ultimoTick > 3 * 60e3) motivos.push('loop parado');
-    if (!q('.chrome-id-boss')) { foraDoJogoDesde ??= Date.now(); if (Date.now() - foraDoJogoDesde > 10 * 60e3) motivos.push('fora do jogo há 10 min'); } else foraDoJogoDesde = null;
+    if (!q('.chrome-id-boss') && !(Date.now() - LS.get('esperarVisivel', 0) < 6 * 36e5)) { foraDoJogoDesde ??= Date.now(); /* v5.9.21: esperando a janela ficar visível não é travamento */ if (Date.now() - foraDoJogoDesde > 10 * 60e3) motivos.push('fora do jogo há 10 min'); } else foraDoJogoDesde = null;
     const parado = q('.chrome-id-boss') && !energiaZerada() && !descansando() && !filaRecente() && Date.now() - ultimoProgresso > 15 * 60e3;
     if (parado) motivos.push('15 min sem caçar');
     // bug do jogo: membro no grupo, mas o botão de teleporte/entrar na caçada não aparece. F5 resolve.
     const membroParado = q('.chrome-id-boss') && emGrupo() && !souLider() && !cacando() && !noBoss && !comprando && !janelaBoss() && !energiaZerada() && !descansando() && !filaRecente();
     if (membroParado) { membroParadoDesde ??= Date.now(); if (Date.now() - membroParadoDesde > (grupoDoUsuario() ? (cfg.esperaGrupoUsuarioMin ?? 15) : 4) * 60e3) motivos.push('no grupo há 4 min sem entrar na caçada'); } else membroParadoDesde = null;
     if (!motivos.length) return;
+    if (motivos.includes('carregamento preso')) { /* v5.9.21: janela escondida não termina de carregar o mapa (ZeMarreta ~5 h em ciclo, gastando energia) */
+      const cp = LS.get('carregPreso', { n: 0, t: 0 }); const n = Date.now() - cp.t < 60 * 60e3 ? cp.n + 1 : 1; LS.set('carregPreso', { n, t: Date.now() });
+      if (n >= 2) { LS.set('esperarVisivel', Date.now()); log(`ALERTA: o jogo não termina de carregar com a janela escondida ou minimizada (${n}ª vez): volto para a tela de personagens e só entro quando a janela estiver em primeiro plano (ou a cada 30 min)`); } }
     LS.set('ultimoReload', Date.now());
     log('recarregando: ' + motivos.join(', '));
     location.reload();
@@ -1711,7 +1762,8 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: '5.9.17', simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.21', // v5.9.21: lia '5.9.17' fixo
+    simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
@@ -1720,7 +1772,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
