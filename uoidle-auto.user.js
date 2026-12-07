@@ -1102,7 +1102,7 @@
     const f = a => Math.max(0.03, Math.min(1.5, Math.pow(a.g / a.min * 60 / ref, 1.5)));
     if (porFam[fam]?.min >= 20) return f(porFam[fam]);
     const fs = Object.values(porFam).filter(a => a.min >= 20).map(f).sort((x, y) => x - y);
-    return fs.length ? fs[Math.floor(fs.length / 2)] : 1;
+    return fs.length ? Math.max(0.5, Math.min(1, fs[Math.floor(fs.length / 2)])) : 1; // entre 0,5 e 1: uma família ruim medida não derruba as outras
   };
   const infoCard = c => {
       const lider = c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim();
