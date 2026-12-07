@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.24
+// @version      5.9.25
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1093,6 +1093,17 @@
   let pedidoPendente = null, falhas = 0, ociosoDesde = null, cidadeDesde = null;
 
   /* v5.9.21: leitura de um card de grupo público (antes dentro de escolherGrupo): usada também na reavaliação */
+  /* v5.9.25: fator do que o personagem mediu (24 h, em grupo) sobre a estimativa do card. Família sem medição usa a mediana das medidas,
+     para que uma estimativa crua não vença sempre uma família que o personagem já sabe que rende bem. */
+  const fatorMedido = fam => {
+    if (!fam) return 1;
+    const nn = nomePersonagem(), ref = cfg.xpRefHora ?? 60, porFam = {};
+    for (const h of LS.get('xp.hist', [])) if (h.nome === nn && h.fam && Date.now() - h.ts < 24 * 36e5 && (h.min || 0) >= 10 && (h.grupo || 1) >= 2) { const a = porFam[h.fam] || (porFam[h.fam] = { min: 0, g: 0 }); a.min += h.min; a.g += h.ganho; }
+    const f = a => Math.max(0.03, Math.min(1.5, Math.pow(a.g / a.min * 60 / ref, 1.5)));
+    if (porFam[fam]?.min >= 20) return f(porFam[fam]);
+    const fs = Object.values(porFam).filter(a => a.min >= 20).map(f).sort((x, y) => x - y);
+    return fs.length ? fs[Math.floor(fs.length / 2)] : 1;
+  };
   const infoCard = c => {
       const lider = c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim();
       const [n, lim] = (c.querySelector('.hunt-lfg-vagas')?.innerText || '0/6').split('/').map(Number);
@@ -1112,17 +1123,20 @@
       const offline = !!c.querySelector('.hunt-lfg-tag.is-offline'); // v5.8.22: líder em 'offline farm': quem entra volta para a cidade
       let xph = fam && dif ? xpHora(fam, dif, true) : 0; // v5.9
       /* v5.9.6: o que o PRÓPRIO personagem mediu com este líder/família nas últimas 24 h vale mais que a estimativa do "?" (Rat inferno do CocozaoDuroEseco: ~78K esperado, ~20%/h medido) */
-      { const nn = nomePersonagem(), hh = LS.get('xp.hist', []).filter(h => h.nome === nn && h.fam === fam && Date.now() - h.ts < 24 * 36e5 && (h.min || 0) >= 10 && (h.grupo || 1) >= 2);
-        const minT = hh.reduce((a, h) => a + h.min, 0); if (fam && minT >= 20) { const porH = hh.reduce((a, h) => a + h.ganho, 0) / minT * 60, ref = cfg.xpRefHora ?? 60; xph *= Math.max(0.03, Math.min(1.5, Math.pow(porH / ref, 1.5))); /* v5.9.16: medição ruim pesa mais (a estimativa por leva infla dificuldades altas) */ } }
+      xph *= fatorMedido(fam); // v5.9.25: família não medida recebe o fator típico das medidas (antes ficava com 100% e vencia as conhecidas: Elentari foi para Zombie em vez do Kxota em Terathan)
       const usuario = (() => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.lider === lider && gu.nome === nomePersonagem() && Date.now() - gu.t < 12 * 36e5; })(); // v5.9.3
       const herdado = (() => { const h = LS.get('herdarGrupo', null); return !!h && h.lider === lider && Date.now() - h.t < 30 * 60e3; })(); // v5.9.21
+      const nivLider = +(c.querySelector('.hunt-lfg-card-classe small')?.textContent || '').trim() || null; // v5.9.25: nível e classe do líder no card
+      const classeLider = c.querySelector('[data-classe-icone]')?.getAttribute('data-classe-icone') || '';
+      const nvEu = nivelPersonagem() || 0, forteAmigo = amigo && !meu && nivLider != null && nivLider >= nvEu; // v5.9.25: amigo/guilda de nível igual ou maior que o meu
       const txtCusto = c.innerText || c.textContent || '';
       const custo = /\b(Costs?|Custos?)\s*:\s*(ON|ligad)/i.test(txtCusto) ? (+(((txtCusto.match(/min\.?\s*([\d.,]+)\s*(gp|ouro|gold)/i) || [])[1] || '0').replace(/[.,]/g, '')) || 1) : 0; // v5.9.23: grupo com custo cobra para entrar (Stornhad pagou 50k)
-      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado, custo };
+      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado, custo, nivLider, classeLider, forteAmigo };
   };
   const escolherGrupo = (nivel, soAmigos, amplo) => {
     const cards = qa('.hunt-lfg-card').map(infoCard).filter(x => !soAmigos || x.amigo)
       .filter(x => !x.custo || x.meu || x.usuario || (cfg.custoMaxGrupo ?? 0) >= x.custo) // v5.9.23: não entra em grupo que cobra ('Costs: ON')
+      .filter(x => x.meu || x.usuario || x.herdado || x.nivLider == null || x.nivLider >= nivel - (cfg.liderAbaixoMax ?? 10)) // v5.9.25: líder muito abaixo = grupo fraco (Deadly Arrow 31 para o Minamoto 52)
       .filter(x => x.meu || x.n >= 2 || !soloEvita(x.fam, x.dif, slug(x.monstro || ''))) // v5.9: grupo de 2 (o líder + eu) é caçada solo: sem elementais nem magos
       .filter(x => !x.offline)
       .filter(x => x.meu || !(LS.get('famFraca.' + nomePersonagem(), {})[familiaDoMonstro(x.monstro)] > Date.now() - 60 * 60e3)) // v5.8.22: família que rendeu pouco na última hora
@@ -1162,7 +1176,7 @@
   /* v5.9: meus > guilda/amigos > grupo com 3+ (segurança) > maior XP esperado > missão > mais gente > mais difícil */
   const ordemGrupos = (a, b) => cfg.prioridadeXP === false
     ? (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
-    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || ((b.n >= 3) - (a.n >= 3)) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.3) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.3) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = +30% no XP esperado, não prioridade absoluta
+    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.3) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.3) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = +30% no XP esperado, não prioridade absoluta
   /* v5.8.22: a lista de grupos públicos tem páginas (8 por vez). Percorre todas, escolhe o melhor e volta à página dele. */
   const pagBtns = () => [...(q('[data-hunt-lfg-paginas]')?.querySelectorAll('button') || [])];
   const irPrimeiraPagina = async () => { for (let i = 0; i < 20; i++) { const b = pagBtns()[0]; if (!b || b.disabled) return; b.click(); await sleep(250); } };
@@ -1335,7 +1349,7 @@
         try { await coletarSessoes(); } catch (e) { if (estaPausado()) throw e; } } }
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
       let g = await escolherGrupoTodas(nivel);
-      if (g && !g.meu && lideraDupla() && !(g.amigo && g.n >= 3) && !g.herdado && !g.usuario) { if (Date.now() - LS.get('t.logDupla', 0) > 10 * 60e3) { LS.set('t.logDupla', Date.now()); log(`líder de dupla: ${nomePersonagem()} abre a própria caçada para o parceiro entrar (em vez do grupo de ${g.lider})`); } g = null; falhas = cfg.tentativasAntesDeAbrir; } // v5.9.20
+      if (g && !g.meu && lideraDupla() && !(g.amigo && g.n >= 3) && !g.forteAmigo && !g.herdado && !g.usuario) { if (Date.now() - LS.get('t.logDupla', 0) > 10 * 60e3) { LS.set('t.logDupla', Date.now()); log(`líder de dupla: ${nomePersonagem()} abre a própria caçada para o parceiro entrar (em vez do grupo de ${g.lider})`); } g = null; falhas = cfg.tentativasAntesDeAbrir; } // v5.9.20
       if (!g && lideraDupla()) { /* abre a própria abaixo */ } else
       if (!g) { g = await escolherGrupoTodas(nivel, false, true); if (g) g.amplo = true; if (g) log('busca ampla: nenhum grupo no nível ideal, aceitando um mais fácil antes de caçar sozinho'); } // v5.8.22: caçar sozinho é o último recurso
       // v5.9.2: qualquer grupo (mesmo a 2) vale mais que caçar sozinho: a regra da v5.9.1 (abrir a própria se rendesse mais) saiu
@@ -1772,7 +1786,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.24', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.25', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
