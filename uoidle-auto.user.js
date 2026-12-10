@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.3
+// @version      6.4
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -851,6 +851,7 @@
     const n10 = lider ? hist.filter(x => x.lider === lider && agora - x.t < 10 * 60e3).length : 0;
     const guerreiro = /warrior|guerreir/i.test(LS.get('chars', []).find(c => c.nome === nome)?.classe || '');
     if (lider && !ehMeu(lider) && !travaLider && (n10 >= 2 || (guerreiro && /minotaur/i.test(monstro || '') && !grupoDoUsuario()))) { const lr = LS.get('liderRuim', {}); lr[lider] = Math.max(lr[lider] || 0, agora + 2 * 36e5); LS.set('liderRuim', lr); travaLider = true; LS.set('grupoUsuario', null); log(`${n10 >= 2 ? `2 mortes em 10 min no grupo de ${lider}` : `guerreiro morreu em Minotaur no grupo de ${lider}`}: saindo e ignorando ${lider} por 3 h`); }
+    { const rc = (BESTIARIO[fam]?.criaturas || []).find(c => semArtigo(c.nome) === semArtigo(monstro)); const nvP = nivelPersonagem(); if (rc && nvP && rc.rec > nvP) log(`atenção: ${monstro} pede nível ${rc.rec} e ${nome} está no ${nvP}: grupo/caçada acima da faixa`); } // v6.4
     const n30 = hist.filter(x => agora - x.t < 30 * 60e3).length;
     const pausaMin = n30 >= 3 ? 15 : tarde ? 0 : (cfg.pausaMorteMin ?? 2);
     marcarPendentes(VIRT_MORTE, agora, 'morte detectada');
@@ -1043,6 +1044,8 @@
     for (const b of qa('button')) { if (!/^OK$/i.test(b.innerText.trim())) continue;
       const box = b.closest('[class*=gump],[class*=modal],[class*=dialog],[role=dialog]') || b.parentElement; const tx = (box?.innerText || '').replace(/\s+/g, ' ').trim();
       if (!/morreu|morte|you died|death|died/i.test(tx)) continue;
+      /* v6.4: marca a morte AGORA (antes só o log do jogo, ~1 min depois): a Elentari morreu, o script teleportou 1 s depois sem Compassion e ela morreu de novo */
+      if (!noBoss && !BOSSES_DOOM.test(tx)) { const nm = nomePersonagem(); if (nm && Date.now() - LS.get('t.morteJanela.' + nm, 0) > 120e3) { LS.set('t.morteJanela.' + nm, Date.now()); LS.set('t.ultimaMorte.' + nm, Date.now()); marcarPendentes(VIRT_MORTE, Date.now(), 'janela de morte', nm); } }
       const perdeu = /perdeu|perdida|lost|perdido/i.test(tx); log(`${perdeu ? '⚠ PEÇA PERDIDA NA MORTE: ' : 'janela de morte fechada: '}${tx.slice(0, 240)}`);
       b.click(); await sleep(400); break; }
 
@@ -1058,7 +1061,7 @@
     if (dobrar) { dobrar.click(); await sleep(400); }
     const semVirtPosMorte = semProtecao() && Date.now() - LS.get('t.ultimaMorte.' + nomePersonagem(), 0) < (cfg.esperaVirtudeMin ?? 10) * 60e3; // v5.9.18: não volta ao líder depois de morrer sem Compassion confirmada
     if (semVirtPosMorte && btnTxt(/^(Teleport|Teleportar)$/) && Date.now() - LS.get('t.logEsperaVirt', 0) > 60e3) { LS.set('t.logEsperaVirt', Date.now()); log(`aguardando Compassion/Spirituality de ${nomePersonagem()} antes de voltar ao líder`); }
-    const tp = emPausa() || pertoDoBossTp() || semVirtPosMorte ? null : btnTxt(/^(Teleport|Teleportar)$/);
+    const tp = emPausa() || pertoDoBossTp() || semVirtPosMorte || Date.now() - LS.get('t.morteJanela.' + nomePersonagem(), 0) < 3 * 60e3 ? null : btnTxt(/^(Teleport|Teleportar)$/);
     if (tp) {
       /* v5.7 disjuntor de ciclo de morte (morre -> volta ao líder -> morre): 4 teleportes em 4 min = sai do grupo e da caça e fica parado 3 h */
       const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3); tpHist.push(agora);
@@ -1886,7 +1889,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
