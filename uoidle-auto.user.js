@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.1
+// @version      6.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -808,7 +808,7 @@
           LS.set('t.todosBloq', Date.now()); const ts = c => Math.max(LS.get('semEquip.' + c.nome, 0), LS.get('parado.' + c.nome, 0));
           alvo = chars.slice().sort((a, b) => ts(a) - ts(b))[0];
         } else alvo = livres.sort((a, b) => cfg.rotacaoMenorNivel === false ? b.nivel - a.nivel : a.nivel - b.nivel)[0]; // // menor nível primeiro: sobe mais níveis por hora nos grupos fortes
-      } else alvo = chars.find(c => c.nome === ativo) || chars[0];
+      } else alvo = chars.find(c => c.nome === ativo && !foraRotacao(c)) || chars.filter(c => !foraRotacao(c)).sort((a, b) => (b.nivel || 0) - (a.nivel || 0))[0] || chars[0]; // v6.2: foraRotacao vale também para o último personagem no mundo (ZEROUno recém-criado voltava sempre)
     }
     /* v5.8.2: o jogo recusa a entrada se OUTRO personagem da conta já está no mundo (ex.: recém-criado ou caça offline). Lembra quem já foi tentado nos últimos 2 min e passa para o próximo, em vez de clicar sempre no mesmo. */
     { const tm = LS.get('tentouMundo', { t: 0, lista: [] }); if (Date.now() - tm.t > 120e3) { tm.lista = []; LS.set('tentouMundo', tm); }
@@ -1874,11 +1874,12 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.1', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.2', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
     start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
+    async trocar(nome) { /* v6.2: __uoAuto.trocar('ZERO') sai do personagem atual e entra com o escolhido */ if (!nome) return 'informe o nome'; LS.set('forcar', nome); LS.set('ativo', nome); LS.set('ultimaTroca', Date.now()); log(`troca pedida pelo usuário: ${nome}`); try { await sairDaCacaEsperar(); } catch {} await sairDoPersonagem(); return 'ok'; },
     pausar() { LS.set('pausado', true); log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
     retomar() { LS.set('pausado', false); try { if (emGrupo() && !souLider() && liderAtual()) { LS.set('grupoUsuario', { lider: liderAtual(), nome: nomePersonagem(), t: Date.now() }); log(`grupo escolhido por você: ${liderAtual()} (mantenho; só saio se acabar, o líder parar ou para o boss)`); } } catch {} ultimoProgresso = Date.now(); ultimoTick = Date.now(); membroParadoDesde = null; ociosoDesde = null; log('retomado pelo usuário'); badge('retomando…'); if (!timer) window.__uoAuto.start(); }, // v5.9: o tempo pausado não conta como '15 min sem caçar'
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
