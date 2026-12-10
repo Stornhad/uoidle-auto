@@ -20,4 +20,6 @@ const gu=w=>JSON.parse(w.localStorage.getItem('uoAuto.grupoUsuario')||'null');
   w=mk(card('Elentari',2,'<span data-lfg-pen="40">−40%</span>')+card('Outro',3));
   const g=await w.__uoAuto._escolherTodas(48);
   t('grupo seu com −40% não é escolhido (vai para '+(g&&g.lider)+')', g&&g.lider==='Outro');
+  w=mk(party('[ATR] Rion'),{ultimoGrupo:{lider:'Rion',nome:'ZeMarreta',t:Date.now()}}); w.__uoAuto._detectarEscolha();
+  t('v6.3: grupo pedido pelo script com tag de guilda na janela ([ATR] Rion) não vira escolhido por você', !gu(w));
   console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
