@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.28
+// @version      6.0.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -38,7 +38,7 @@
     resgatarCorreio: true, diaria: true, prey: true,
     autoRecarregar: true,   // recarrega a página se travar
     guildaPrioridade: true, // grupos de membros da guilda têm prioridade (como amigos)
-    focarMissoes: true,     // prefere caçadas que contam para as missões da guilda
+    focarMissoes: false,    // v6.0: XP sempre primeiro (true = volta a preferir as caçadas das missões da guilda)
     coletarWorkers: true,   // coleta mina/fazenda/couro/madeira (sem VIP a coleta é manual)
     // Treino de ofício com o ouro que sobrar acima da reserva (aprovado pelo jogador)
     liderGuilda: ['Stornhad', 'Elentari'], // por guilda: o primeiro desta lista que estiver na guilda do personagem lidera as missões // quem puxa a caçada de missão; os outros da guilda seguem o grupo dele
@@ -81,6 +81,7 @@
   const save = () => salvarCfg();
   if (!cfg.mig592) { cfg.mig592 = true; if ((cfg.xpMinimoHora ?? 15) === 15) cfg.xpMinimoHora = 30; salvarCfg(); } // v5.9.2: Elentari ficou 2 h a 25%/h sozinha
   if (!cfg.mig593) { cfg.mig593 = true; if (cfg.xpMinimoHora === 30) cfg.xpMinimoHora = 15; for (const n of ['Yuri KC', 'Juggernaut', 'MagoMerDin']) if (Array.isArray(cfg.amigos) && !cfg.amigos.includes(n)) cfg.amigos.push(n); if (Array.isArray(cfg.meus) && !cfg.meus.includes('Juggernaut')) cfg.meus.push('Juggernaut'); salvarCfg(); } // v5.9.3
+  if (!cfg.mig600) { cfg.mig600 = true; cfg.focarMissoes = false; salvarCfg(); } // v6.0: XP sempre primeiro, missão da guilda não decide mais a caçada
   if (!cfg.mig5926) { cfg.mig5926 = true; if (cfg.bonusGuilda === 1.3) cfg.bonusGuilda = 1.1; if (Array.isArray(cfg.lideresDupla)) cfg.lideresDupla = cfg.lideresDupla.filter(n => n !== 'ZERO' && n !== 'ZeMarreta'); salvarCfg(); } // v5.9.26
   if (!cfg.mig5919) { cfg.mig5919 = true; for (const k of ['meus', 'amigos']) { if (!Array.isArray(cfg[k])) continue; for (const n of (k === 'meus' ? ['Juggernaut', 'ZERO', 'ZeMarreta'] : ['ZERO', 'ZeMarreta'])) if (!cfg[k].includes(n)) cfg[k].push(n); } salvarCfg(); } // v5.9.19: guerreiros da conta de suporte (e o Juggernaut faltava em 'meus')
   if (!cfg.mig5918) { cfg.mig5918 = true; cfg.difMaxSolo = 'facil'; cfg.rotacaoMenorNivel = false; if (!Array.isArray(cfg.foraRotacao)) cfg.foraRotacao = ['HahmedHasheed']; salvarCfg(); } // v5.9.18: solo só até fácil (5 mortes solo em médio); principal (maior nível) joga primeiro; Hasheed fora
@@ -1213,10 +1214,10 @@
       }
     return false;
   };
-  /* v5.9: meus > guilda/amigos > grupo com 3+ (segurança) > maior XP esperado > missão > mais gente > mais difícil */
+  /* v6.0: meus > escolhido por você > herdado > MAIOR XP ESPERADO (já com penalidade, medição e +10% guilda/amigo) > amigo forte > 3+ > mais gente > mais difícil */
   const ordemGrupos = (a, b) => cfg.prioridadeXP === false
     ? (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
-    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.1) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.1) : 1))) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = bônus no XP esperado (v5.9.26: +10%), não prioridade absoluta
+    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.1) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.1) : 1))) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = bônus no XP esperado (v5.9.26: +10%), não prioridade absoluta
   /* v5.8.22: a lista de grupos públicos tem páginas (8 por vez). Percorre todas, escolhe o melhor e volta à página dele. */
   const pagBtns = () => [...(q('[data-hunt-lfg-paginas]')?.querySelectorAll('button') || [])];
   const irPrimeiraPagina = async () => { for (let i = 0; i < 20; i++) { const b = pagBtns()[0]; if (!b || b.disabled) return; b.click(); await sleep(250); } };
@@ -1398,7 +1399,7 @@
     if (Date.now() - ociosoDesde < 20e3) return;
     { const { h, m } = brt(); if (cfg.boss && HORAS_BOSS.includes((h + 1) % 24) && m >= (cfg.semGrupoAntesBossMin ?? 54)) { badge('boss em instantes: não entro em grupo agora'); return; } } // v5.9.18: Stornhad entrou num grupo às 15:58
     // não sou o líder da guilda: dou 90 s para o grupo dele aparecer antes de aceitar desconhecidos
-    if (cfg.guildaPrioridade && liderMissoes() && nomePersonagem() !== liderMissoes() && Date.now() - ociosoDesde < 90e3) {
+    if (cfg.focarMissoes && cfg.guildaPrioridade && liderMissoes() && nomePersonagem() !== liderMissoes() && Date.now() - ociosoDesde < 90e3) { // v6.0: só esperando o líder das missões se elas estiverem ligadas
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1200);
       if (!(await todosOsCards()).some(x => x.lider === liderMissoes())) return;
     }
@@ -1862,7 +1863,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.28', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.0.0', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },

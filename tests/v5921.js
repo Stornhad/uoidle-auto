@@ -22,12 +22,14 @@ const mk=(ls={},hhmm=null,nivel=30,nome='ZeMarreta',custo=false,lid=false)=>{
   const gu={tag:'LC',membros:[],missoes:[{id:'ratman',feita:false,criaturas:['Ratman']}],t:Date.now()};
   w=mk({'guilda.ZeMarreta':gu},null,18); let mc=w.__uoAuto._melhorCaca(18);
   t('nível 18: missão não vira caçada solo', !mc||!mc.missao);
-  w=mk({'guilda.ZeMarreta':gu},null,35,'ZeMarreta'); mc=w.__uoAuto._melhorCaca(35);
-  t('nível 35: missão continua primeiro na caçada própria', !!(mc&&mc.missao));
+  w=mk({'guilda.ZeMarreta':gu},null,35,'ZeMarreta'); w.__uoAuto.set({focarMissoes:true}); mc=w.__uoAuto._melhorCaca(35);
+  t('(missões ligadas) nível 35: missão continua primeiro na caçada própria', !!(mc&&mc.missao));
   w=mk({},null,30,'ZeMarreta',true); g=await w.__uoAuto._escolherTodas(30);
   t('v5.9.23: grupo com "Costs: ON" é ignorado (escolhe '+(g&&g.lider)+')', g&&g.lider!=='Caro');
   w=mk({},null,30,'ZeMarreta',false,true); g=await w.__uoAuto._escolherTodas(30);
-  t('v5.9.25: amigo de nível alto (Kxota 87) vence grupo de XP estimado maior: '+(g&&g.lider), g&&g.lider==='Kxota'&&g.forteAmigo&&g.nivLider===87);
+  t('v6.0: XP primeiro: grupo de XP maior vence o amigo forte (Kxota 87): '+(g&&g.lider), g&&g.lider==='Brig1');
   w=mk({amigos:[]},null,30,'ZeMarreta',false,true); w.__uoAuto.set({amigos:[],guildaPrioridade:false}); g=await w.__uoAuto._escolherTodas(30);
   t('v5.9.25: líder 15 para nível 30 é descartado: '+(g&&g.lider), g&&g.lider!=='Fraco');
+  w=mk({'guilda.ZeMarreta':gu},null,35,'ZeMarreta'); mc=w.__uoAuto._melhorCaca(35);
+  t('v6.0 (padrão): missão não decide a caçada própria', !(mc&&mc.missao));
   console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
