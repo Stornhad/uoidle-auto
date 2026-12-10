@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.0.0
+// @version      6.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -49,6 +49,7 @@
     esperaGrupoUsuarioMin: 15, // v5.9.20: grupo escolhido por você parado: espera 15 min antes de sair (antes 5)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed', 'Juggernaut', 'ZERO', 'ZeMarreta'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
+    bonusMeu: 1.25,         // v6.1: grupo de personagem seu vale +25% no XP esperado (o outro personagem sobe junto, risco conhecido); não é mais prioridade absoluta
     bonusGuilda: 1.1,       // v5.9.26: grupo de guilda/amigo vale +10% no XP esperado (era 1,3)
     penMaxGrupo: 40,        // v5.9.26: não entra em grupo cuja penalidade do jogo (nível muito abaixo do maior) passe de N%
     faixaMinAbaixo: 25,     // v5.9.26: grupo próprio público só aceita pedidos de quem tem até N níveis abaixo (0 desliga)
@@ -1214,10 +1215,11 @@
       }
     return false;
   };
-  /* v6.0: meus > escolhido por você > herdado > MAIOR XP ESPERADO (já com penalidade, medição e +10% guilda/amigo) > amigo forte > 3+ > mais gente > mais difícil */
+  /* v6.1: escolhido por você > herdado > MAIOR XP ESPERADO (com penalidade e medição; meus +25%, guilda/amigo +10%) > meus > amigo forte > 3+ > mais gente > mais difícil */
+  const pesoGrupo = x => x.meu ? (cfg.bonusMeu ?? 1.25) : x.amigo ? (cfg.bonusGuilda ?? 1.1) : 1; // v6.1
   const ordemGrupos = (a, b) => cfg.prioridadeXP === false
     ? (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
-    : (b.meu - a.meu) || (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * (b.amigo ? (cfg.bonusGuilda ?? 1.1) : 1)) - faixaXP(a.xph * (a.amigo ? (cfg.bonusGuilda ?? 1.1) : 1))) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = bônus no XP esperado (v5.9.26: +10%), não prioridade absoluta
+    : (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * pesoGrupo(b)) - faixaXP(a.xph * pesoGrupo(a))) || (b.meu - a.meu) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = bônus no XP esperado (v5.9.26: +10%), não prioridade absoluta
   /* v5.8.22: a lista de grupos públicos tem páginas (8 por vez). Percorre todas, escolhe o melhor e volta à página dele. */
   const pagBtns = () => [...(q('[data-hunt-lfg-paginas]')?.querySelectorAll('button') || [])];
   const irPrimeiraPagina = async () => { for (let i = 0; i < 20; i++) { const b = pagBtns()[0]; if (!b || b.disabled) return; b.click(); await sleep(250); } };
@@ -1410,6 +1412,8 @@
         try { await coletarSessoes(); } catch (e) { if (estaPausado()) throw e; } } }
       q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
       let g = await escolherGrupoTodas(nivel);
+      const xpPropria = (() => { const mc = melhorCaca(nivel); return mc && mc.fam && mc.dif ? xpHora(mc.fam, mc.dif, true) * fatorMedido(mc.fam) : 0; })(); // v6.1
+      if (g && !g.meu && lideraDupla() && !g.herdado && !g.usuario && g.xph >= xpPropria * (cfg.bonusMeu ?? 1.25)) { if (Date.now() - LS.get('t.logDupla2', 0) > 10 * 60e3) { LS.set('t.logDupla2', Date.now()); log(`líder de dupla: o grupo de ${g.lider} (~${Math.round(g.xph / 1e3)}K/h) rende mais que a própria caçada (~${Math.round(xpPropria / 1e3)}K/h): entro nele e o parceiro segue`); } } else
       if (g && !g.meu && lideraDupla() && !(g.amigo && g.n >= 3) && !g.forteAmigo && !g.herdado && !g.usuario) { if (Date.now() - LS.get('t.logDupla', 0) > 10 * 60e3) { LS.set('t.logDupla', Date.now()); log(`líder de dupla: ${nomePersonagem()} abre a própria caçada para o parceiro entrar (em vez do grupo de ${g.lider})`); } g = null; falhas = cfg.tentativasAntesDeAbrir; } // v5.9.20
       if (!g && lideraDupla()) { /* abre a própria abaixo */ } else
       if (!g) { g = await escolherGrupoTodas(nivel, false, true); if (g) g.amplo = true; if (g) log('busca ampla: nenhum grupo no nível ideal, aceitando um mais fácil antes de caçar sozinho'); } // v5.8.22: caçar sozinho é o último recurso
@@ -1710,8 +1714,15 @@
           .filter(x => x.lider && x.lider !== nome && ehMeu(x.lider) && x.vagas[0] < x.vagas[1] && x.temBotao)
           .sort((a, b) => rankMeu(a.lider) - rankMeu(b.lider))
           .find(x => !lider || rankMeu(x.lider) < rankMeu(nome));
+        let vale = !!alvo; // v6.1: juntar só se o grupo do meu personagem (com +25%) render pelo menos o atual; nunca sai do grupo escolhido por você
+        if (alvo && grupoDoUsuario()) vale = false;
+        if (alvo && vale) { const cm = await acharCard(alvo.lider), im = cm ? infoCard(cm) : null;
+          if (im && (im.pen || 0) > (cfg.penMaxMeu ?? 10)) vale = false;
+          else if (im && emGrupo() && !lider) { const ca = liderAtual() && await acharCard(liderAtual()), ia = ca ? infoCard(ca) : null;
+            if (ia && ia.xph > im.xph * (cfg.bonusMeu ?? 1.25)) vale = false; }
+          if (!vale && Date.now() - LS.get('t.logJuntarMeus', 0) > 30 * 60e3) { LS.set('t.logJuntarMeus', Date.now()); log(`não vou para o grupo de ${alvo.lider}: o grupo atual rende mais (ou a penalidade é alta)`); } }
         q('.hunt-aba[data-hunt-aba=mobs]')?.click();
-        if (alvo) {
+        if (alvo && vale) {
           log(`juntando meus personagens: indo para o grupo de ${alvo.lider}`);
           await sairDaCacaEsperar(); if (emGrupo()) { q('.party-sair')?.click(); await sleep(1500); }
           await abrirCaca(); q('.hunt-aba[data-hunt-aba=lfg]')?.click(); await sleep(1500);
@@ -1863,7 +1874,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.0.0', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.1', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
