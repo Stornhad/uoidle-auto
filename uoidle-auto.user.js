@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.2
+// @version      6.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -1377,7 +1377,7 @@
     if (emGrupo()) {
       // Sou o líder (o jogo me mostra "Iniciar caça")? Então reconfiguro pelo nível e inicio.
       q('.hunt-aba[data-hunt-aba=mobs]')?.click(); await sleep(500);
-      if (q('.hunt-start') || q('[data-hunt-escolhido]')) {
+      if ((q('.hunt-start') || q('[data-hunt-escolhido]')) && souLider()) { // v6.3: a tela nova mostra o passo 1 também para quem não é líder (ZERO achava que liderava o grupo do Rion)
         ociosoDesde ??= Date.now();
         if (Date.now() - ociosoDesde < 15e3) return; // 15 s caso você esteja mexendo
         log('sou o líder e o grupo está parado: reiniciando a caça');
@@ -1538,10 +1538,11 @@
       if (!emGrupo() || souLider() || noBoss) return; const ld = liderAtual(), nm = nomePersonagem(); if (!ld || !nm || ehMeu(ld)) return;
       const gu = LS.get('grupoUsuario', null); if (gu && gu.lider === ld && gu.nome === nm && Date.now() - gu.t < 12 * 36e5) return;
       const ug = LS.get('ultimoGrupo', {}), h = LS.get('herdarGrupo', null);
-      if (ug.lider === ld) return; // o script pediu este grupo
+      const st = x => String(x || '').replace(/^\[[^\]]*\]\s*/, '').trim(); // v6.3: a janela do grupo mostra '[ATR] Rion', o card da lista só 'Rion'
+      if (st(ug.lider) === st(ld)) return; // o script pediu este grupo
       if (h && h.lider === ld && Date.now() - h.t < 30 * 60e3) return; // herança: tratada na entrada
       if (Date.now() - LS.get('t.aceitouConvite', 0) < 3 * 60e3) return; // convite aceito pelo script
-      if ([...pedidos.entries()].some(([l, t]) => l === ld && Date.now() - t < 10 * 60e3)) return;
+      if ([...pedidos.entries()].some(([l, t]) => st(l) === st(ld) && Date.now() - t < 10 * 60e3)) return;
       LS.set('grupoUsuario', { lider: ld, nome: nm, t: Date.now() }); LS.set('ultimoGrupo', { lider: ld, nome: nm, t: Date.now(), usuario: true });
       log(`${nm} entrou no grupo de ${ld} por você: mantenho (só saio se o grupo acabar, o líder parar, 2 mortes em 10 min ou para o boss)`);
     } catch {}
@@ -1874,7 +1875,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.2', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.3', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
