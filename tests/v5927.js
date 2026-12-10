@@ -1,0 +1,23 @@
+// v5.9.27: grupo em que você entrou sem o script vira 'escolhido por você'; grupo de personagem seu respeita a penalidade
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const B={ts:Date.now(),dados:{BRIGANDS:{card:'brigand',criaturas:[{nome:'Brigand',rec:45,dif:'trivial',xp:55},{nome:'Executioner',rec:50,dif:'medio',xp:80}]}}};
+const party=lider=>`<div class="gump-frame"><button class="party-sair">Leave</button><div class="party-slot-card is-lead"><strong>${lider} ★</strong></div><div class="party-slot-card"><strong>ZeMarreta</strong></div></div>`;
+const card=(lider,n,extra='')=>`<div class="hunt-lfg-card"><div class="hunt-lfg-card-arte" data-tip="Brigand"></div><div class="hunt-lfg-card-head"><strong>${lider}</strong><span class="hunt-lfg-vagas">${n}/6</span></div><div class="hunt-lfg-regras"><img src="/hunt/dif2.png">${extra}</div><button>Ask to join</button></div>`;
+const mk=(html,ls={})=>{const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">48</div>\nZeMarreta</div>${html}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only'});const w=dom.window;
+  Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});
+  w.localStorage.setItem('uoAuto.bestiario',JSON.stringify(B));w.localStorage.setItem('uoAuto.cfg',JSON.stringify({penalidadeDif:{},amigos:[],guildaPrioridade:false}));
+  for(const[k,v]of Object.entries(ls))w.localStorage.setItem('uoAuto.'+k,JSON.stringify(v));w.console.log=()=>{};w.eval(code);return w;};
+const gu=w=>JSON.parse(w.localStorage.getItem('uoAuto.grupoUsuario')||'null');
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+  let w=mk(party('Kxota')); w.__uoAuto._detectarEscolha();
+  t('entrou no grupo do Kxota sem o script: vira escolhido por você', gu(w)&&gu(w).lider==='Kxota'&&gu(w).nome==='ZeMarreta');
+  w=mk(party('Kxota'),{ultimoGrupo:{lider:'Kxota',nome:'ZeMarreta',t:Date.now()}}); w.__uoAuto._detectarEscolha();
+  t('grupo que o script pediu não vira escolhido por você', !gu(w));
+  w=mk(party('Kxota'),{'t.aceitouConvite':Date.now()-60e3}); w.__uoAuto._detectarEscolha();
+  t('convite aceito pelo script há 1 min não vira escolhido por você', !gu(w));
+  w=mk(party('Elentari')); w.__uoAuto._detectarEscolha();
+  t('grupo de personagem seu não é marcado', !gu(w));
+  w=mk(card('Elentari',2,'<span data-lfg-pen="40">−40%</span>')+card('Outro',3));
+  const g=await w.__uoAuto._escolherTodas(48);
+  t('grupo seu com −40% não é escolhido (vai para '+(g&&g.lider)+')', g&&g.lider==='Outro');
+  console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
