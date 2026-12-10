@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      5.9.27
+// @version      5.9.28
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -673,7 +673,7 @@
     if (!lista.length) return;
     const ant = LS.get('amigosOnline.' + nome, null), cac = lista.filter(a => a.on && a.onde === 'caca' && !ehMeu(a.nome));
     if (ant && Date.now() - ant.t < 90 * 60e3) { const antes = new Set((ant.lista || []).filter(a => a.on && a.onde === 'caca').map(a => a.nome)); const novos = cac.filter(a => !antes.has(a.nome)).map(a => a.nome);
-      if (novos.length) LS.set('gatilhoReavaliar', { motivo: `${novos.slice(0, 3).join(', ')} começou a caçar`, t: Date.now() }); }
+      if (novos.length && Date.now() - LS.get('t.gatilhoAmigo', 0) > 60 * 60e3) { LS.set('t.gatilhoAmigo', Date.now()); LS.set('gatilhoReavaliar', { motivo: `${novos.slice(0, 3).join(', ')} começou a caçar`, t: Date.now() }); } } // v5.9.28: no máximo 1 por hora (cada reavaliação para a caçada ~30 s)
     LS.set('amigosOnline.' + nome, { t: Date.now(), lista });
     log(`amigos: ${lista.filter(a => a.on).length}/${lista.length} online${cac.length ? '; caçando: ' + cac.map(a => a.nome + (a.dg ? ` (${a.dg})` : '')).join(', ') : ''}`);
   };
@@ -1383,7 +1383,7 @@
       }
       /* v5.9.1: líder 'In town' (morreu ou voltou para a cidade sem desfazer o grupo): de desconhecido, sai em 2 min; de amigo/guilda, em 5 */
       { const ld = liderAtual() || LS.get('ultimoGrupo', {}).lider, naCidade = !!q('.party-slot-card.is-lead .party-onde-cidade');
-        if (naCidade && !souLider()) { cidadeDesde ??= Date.now(); const conhecido = ld && (ehMeu(ld) || ehAmigo(ld) || ehGuilda(ld));
+        if (naCidade && !souLider()) { cidadeDesde ??= Date.now(); const conhecido = (ld && (ehMeu(ld) || ehAmigo(ld) || ehGuilda(ld))) || grupoDoUsuario(); /* v5.9.28: grupo escolhido por você espera os 15 min (em 10/12 o líder Ultimo Online foi à cidade e a Elentari e o Minamoto saíram em 2 min) */
           if (!conhecido && Date.now() - cidadeDesde > 120e3) { if (ld) { const lr = LS.get('liderRuim', {}); lr[ld] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`líder ${ld || '?'} na cidade há 2 min sem caçar: saindo do grupo (ignorado por 1 h)`); cidadeDesde = null; ociosoDesde = null; await sleep(1000); return; }
         } else cidadeDesde = null; }
       ociosoDesde ??= Date.now();
@@ -1666,7 +1666,7 @@
         // caçada que VOCÊ abriu à mão: o script respeita por 2 h (não troca para a missão)
         const famAtual = qa('.hunt-trio-nome').map(n => familiaDoMonstro(n.innerText.trim())).find(Boolean);
         const cs = LS.get('cacaDoScript', {});
-        if (famAtual && (souLider() || !emGrupo()) && !(cs.nome === nome && cs.fam === famAtual) && !(LS.get('manual', {}).nome === nome && LS.get('manual', {}).fam === famAtual)) {
+        if (famAtual && (souLider() || !emGrupo()) && Date.now() - (cs.t || 0) > 120e3 /* v5.9.28: o painel mostra a caçada anterior por alguns segundos (ZERO abriu Giant Spider e leu RATS 5 s depois) */ && !(cs.nome === nome && cs.fam === famAtual) && !(LS.get('manual', {}).nome === nome && LS.get('manual', {}).fam === famAtual)) {
           LS.set('manual', { nome, fam: famAtual, ate: Date.now() + 2 * 36e5 }); log(`caçada aberta à mão (${famAtual}): mantenho por 2 h`);
         }
         const man = LS.get('manual', {}); const respeitarManual = man.nome === nome && man.fam === famAtual && Date.now() < man.ate;
@@ -1862,7 +1862,7 @@
   TW.interval(amostrarDia, 60e3);
 
   window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.27', // v5.9.21: lia '5.9.17' fixo
+    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '5.9.28', // v5.9.21: lia '5.9.17' fixo
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
