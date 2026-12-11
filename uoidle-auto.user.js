@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.5
+// @version      6.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -49,6 +49,7 @@
     esperaGrupoUsuarioMin: 15, // v5.9.20: grupo escolhido por você parado: espera 15 min antes de sair (antes 5)
     meus: ['Stornhad', 'Elentari', 'MinamotonoTame', 'MagoMerDin', 'HahmedHasheed', 'Juggernaut', 'ZERO', 'ZeMarreta'], // seus personagens, em ordem de quem puxa o grupo (o 1º presente lidera; os outros entram no grupo dele)
     juntarMeus: true,
+    soAtivas: true,         // v6.6: liga o filtro 'Apenas ativas' da lista de grupos públicos (grupos 'farm offline' pararam de aparecer)
     bonusMeu: 1.25,         // v6.1: grupo de personagem seu vale +25% no XP esperado (o outro personagem sobe junto, risco conhecido); não é mais prioridade absoluta
     bonusGuilda: 1.1,       // v5.9.26: grupo de guilda/amigo vale +10% no XP esperado (era 1,3)
     penMaxGrupo: 40,        // v5.9.26: não entra em grupo cuja penalidade do jogo (nível muito abaixo do maior) passe de N%
@@ -1176,6 +1177,18 @@
       xph *= Math.max(0, 1 - pen / 100);
       return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado, custo, nivLider, classeLider, forteAmigo: forteAmigo && pen <= 10, fora, pen, soGuildaOutra };
   };
+  /* v6.6: o filtro 'Apenas ativas' (Only active) da lista de grupos: líder em 'farm offline' não caça de verdade. Liga uma vez por tela; o jogo recarrega as cartas. */
+  const soAtivas = async () => {
+    if (cfg.soAtivas === false) return false;
+    const rot = qa('span,label,div,p,button').find(e => !e.children.length && /^(apenas ativas?|only active)$/i.test((e.innerText || e.textContent || '').trim()));
+    if (!rot) return false;
+    let sw = null; for (let e = rot, k = 0; e && k < 4 && !sw; e = e.parentElement, k++) { const cs = [...e.querySelectorAll('[role=switch],input[type=checkbox]')]; if (cs.length === 1) sw = cs[0]; else if (e === rot && e.matches('[role=switch]')) sw = e; }
+    if (!sw || sw.disabled) return false;
+    const on = sw.getAttribute('aria-checked') === 'true' || sw.checked === true || sw.getAttribute('data-state') === 'checked' || /(^|\s)(is-on|on|ativo|active|checked)(\s|$)/i.test(sw.className || '');
+    if (on) return false;
+    sw.click(); await sleep(450); if (LS.get('t.logSoAtivas', 0) < Date.now() - 30 * 60e3) { LS.set('t.logSoAtivas', Date.now()); log("filtro 'Apenas ativas' ligado na lista de grupos"); } return true;
+  };
+  const aguardarCards = async () => { for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150); if (await soAtivas()) for (let i = 0; i < 6 && !q('.hunt-lfg-card'); i++) await sleep(150); };
   const escolherGrupo = (nivel, soAmigos, amplo) => {
     const cards = qa('.hunt-lfg-card').map(infoCard).filter(x => !soAmigos || x.amigo)
       .filter(x => !x.custo || x.meu || x.usuario || (cfg.custoMaxGrupo ?? 0) >= x.custo) // v5.9.23: não entra em grupo que cobra ('Costs: ON')
@@ -1232,7 +1245,7 @@
     if (achar()) return achar();
     if (q('[data-hunt-lfg-voltar]') || q('.hunt-lfg-criatura')) { // v5.9.14: lista por criatura: procura em cada uma
       await voltarCriaturas(); for (const cr of qa('.hunt-lfg-criatura[data-lfg-criatura]').map(b => b.dataset.lfgCriatura)) {
-        q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`)?.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150);
+        q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`)?.click(); await aguardarCards();
         const c = achar(); if (c) return c; await voltarCriaturas(); }
       return null; }
     if (!q('[data-hunt-lfg-paginas]')) return null;
@@ -1246,7 +1259,7 @@
   /* v5.9.14: todos os cards públicos (todas as criaturas): { lider, vagas, temBotao } */
   const todosOsCards = async () => { const ler = () => qa('.hunt-lfg-card').map(c => ({ lider: c.querySelector('.hunt-lfg-card-head strong')?.innerText.trim(), vagas: (c.querySelector('.hunt-lfg-vagas')?.innerText || '0/6').split('/').map(Number), temBotao: [...c.querySelectorAll('button')].some(b => !b.disabled) }));
     await voltarCriaturas(); const crs = qa('.hunt-lfg-criatura[data-lfg-criatura]').map(b => b.dataset.lfgCriatura); if (!crs.length) return ler();
-    const out = []; for (const cr of crs) { q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`)?.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150); out.push(...ler()); await voltarCriaturas(); } return out; };
+    const out = []; for (const cr of crs) { q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`)?.click(); await aguardarCards(); out.push(...ler()); await voltarCriaturas(); } return out; };
   const escolherGrupoTodas = async (nivel, soAmigos, amplo) => {
     await voltarCriaturas();
     const crs = qa('.hunt-lfg-criatura[data-lfg-criatura]').map(b => b.dataset.lfgCriatura);
@@ -1254,16 +1267,17 @@
     const cands = [];
     for (const cr of crs) {
       const b = q(`.hunt-lfg-criatura[data-lfg-criatura="${cr}"]`); if (!b) continue;
-      b.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150);
+      b.click(); await aguardarCards();
       const a = await escolherGrupoPaginas(nivel, soAmigos, amplo); if (a) cands.push({ ...a, criatura: cr });
       await voltarCriaturas();
     }
     cands.sort(ordemGrupos); const best = cands[0]; if (!best) return null;
-    q(`.hunt-lfg-criatura[data-lfg-criatura="${best.criatura}"]`)?.click(); for (let i = 0; i < 8 && !q('.hunt-lfg-card'); i++) await sleep(150);
+    q(`.hunt-lfg-criatura[data-lfg-criatura="${best.criatura}"]`)?.click(); await aguardarCards();
     const card = await acharCard(best.lider); best.botao = card ? [...card.querySelectorAll('button')].find(x => !x.disabled) : null;
     return best.botao ? best : null;
   };
   const escolherGrupoPaginas = async (nivel, soAmigos, amplo) => {
+    await soAtivas(); // v6.6
     if (!q('[data-hunt-lfg-paginas]')) return escolherGrupo(nivel, soAmigos, amplo);
     await irPrimeiraPagina();
     const cands = [];
@@ -1889,7 +1903,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _prompts: () => tratarPrompts(), _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
