@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.7
+// @version      6.8
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -434,14 +434,16 @@
   };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   const usaBandagem = () => classeEfetiva() !== 'mage';
+  /* v6.8: guarda qual item puxou o personagem para a loja (item, quantidade, consumo/h) e só obedece ao aviso 'pouco' do jogo se o estoque durar menos de 1 h (a Minamoto saiu com ~1.100 a 1.500 flechas, ~1,5 a 2 h de uso) */
+  let ultGatilho = '';
   const precisaRepor = (sup, soEssencial) => {
     if (sup && !usaBandagem()) { sup = { ...sup }; delete sup.bandage; } // v5.9.24: mago não usa bandagem (Stornhad saiu da caçada e comprou 91)
     const tx = taxasArma();
-    { const m = municaoDaArma(); if (m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30) return true; } // v5.9.18: sem munição da arma na mão = volta para comprar
-    return Object.entries(sup || {}).some(([k, v]) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
+    { const m = municaoDaArma(); if (m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30) { ultGatilho = `${m} ${sup[m]?.qtd ?? 0} (menos de 30, munição da arma)`; return true; } } // v5.9.18: sem munição da arma na mão = volta para comprar
+    return Object.entries(sup || {}).some(([k, v]) => { const r = (() => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
       if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
       if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
-      return v.pouco || v.qtd < t * 0.5; });
+      return (v.pouco && v.qtd < Math.max(30, t)) || v.qtd < t * 0.5; })(); if (r) ultGatilho = `${k} ${v.qtd} (consumo ${Math.round(tx[k] || 0)}/h${v.pouco ? ', aviso do jogo' : ''})`; return r; });
   };
 
   const comprar = async (npc, id, qtd) => {
@@ -1835,8 +1837,8 @@
         ultimoSup = Date.now();
         const sup = await lerSuprimentos(); registrarConsumo(sup);
         // essencial acabando no meio da caça -> sai e compra; o resto espera estar fora do grupo
-        if (precisaRepor(sup, true) && await reabastecer('item essencial acabando')) return;
-        if (!emGrupo() && !cacando() && precisaRepor(sup, false) && await reabastecer('fora do grupo')) return;
+        if (precisaRepor(sup, true) && await reabastecer('item essencial acabando: ' + ultGatilho)) return;
+        if (!emGrupo() && !cacando() && precisaRepor(sup, false) && await reabastecer('fora do grupo: ' + ultGatilho)) return;
       }
       // só segura a troca enquanto o boss está para nascer ou vivo; depois que ele morre, troca na hora
       // nos minutos antes do boss, o personagem do Gauntlet espera aqui mesmo sem energia (não volta para o outro)
@@ -1920,7 +1922,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
