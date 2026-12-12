@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.6
+// @version      6.7
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -833,6 +833,21 @@
   const grupoDoUsuario = () => { const gu = LS.get('grupoUsuario', null); return !!gu && gu.nome === nomePersonagem() && emGrupo() && liderAtual() === gu.lider && Date.now() - gu.t < 12 * 36e5; };
   const grupoConfiavel = () => { const l = liderAtual(); return !!l && (ehMeu(l) || ehAmigo(l) || ehGuilda(l)) && !(LS.get('liderRuim', {})[l] > Date.now() - 60 * 60e3); };
   const BOSSES_DOOM = /abyss?mal horror|shadow knight|impaler|fleshrenderer|darknight creeper|dark father/i;
+  /* v6.7 (jogo 0.172, 10/12): a morte na caçada virou fantasma. Janela 'hunt-death-gump': 'You are a ghost. Back to town in 60s', depois 'Walking to the ankh by yourself in 30s' (botão 'Resurrect now'); a mochila e o equipamento ficam guardados e voltam sozinhos quando ressuscita (~96 s, sem clique).
+     Medido no ZEROUno em 12/12. Antes, o script lia o boneco com o fantasma ('NADA vestido'), achava que faltava equipamento, trocava de personagem por 2 h e clicava em Teleport com o personagem morto. */
+  const fantasma = () => qa('.hunt-death-gump').find(vis) || qa('.gump-frame').find(f => !/chat/.test(f.className) && vis(f) && /you are a ghost|você é um fantasma|voce e um fantasma/i.test(f.innerText || '')) || null;
+  const tratarFantasma = () => {
+    const nm = nomePersonagem(); if (!nm || noBoss) return false;
+    const agora = Date.now(), f = fantasma();
+    if (f) {
+      if (agora - LS.get('t.fantasmaFim.' + nm, 0) > 30e3) { LS.set('t.fantasmaIni.' + nm, agora); LS.set('t.ultimaMorte.' + nm, agora); marcarPendentes(VIRT_MORTE, agora, 'fantasma', nm); log(`${nm} morreu (fantasma): espero ressuscitar sozinho, sem teleportar nem ler equipamento (${(f.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 90)})`); }
+      LS.set('t.fantasmaFim.' + nm, agora); LS.set('t.morteJanela.' + nm, agora);
+      if (agora - LS.get('t.fantasmaIni.' + nm, agora) > 6 * 60e3) { if (agora - LS.get('t.logFantasmaLongo', 0) > 10 * 60e3) { LS.set('t.logFantasmaLongo', agora); log(`ALERTA: ${nm} é fantasma há mais de 6 min: sigo o fluxo normal`); } return false; }
+      badge('fantasma: aguardando ressuscitar (~90 s)'); return true;
+    }
+    if (agora - LS.get('t.fantasmaFim.' + nm, 0) < 15e3) { badge('ressuscitou: aguardando o equipamento voltar'); return true; }
+    return false;
+  };
   const processarMorte = (nome, monstro, xp, nvAntes, nvDepois, simulada, hm) => {
     if (BOSSES_DOOM.test(monstro || '') || noBoss) { log(`morte no Doom: ${nome} morreu para ${monstro || '?'} (sem perda de XP; a Spirituality acaba e é reativada antes de reentrar)`); return; } // v5.9.18/22 (no Doom não perde XP e a Compassion continua; a Spirituality acaba)
     try { LS.set('t.ultimaMorte.' + nome, Date.now()); } catch {} // v5.9.16: dificuldade ao vivo desce depois de morte
@@ -898,6 +913,7 @@
   const MATERIAIS = /(dull copper|shadow|copper|bronze|golden|agapite|verite|valorite|oak|ash|yew|heartwood|bloodwood|frostwood|spined|horned|barbed)/i;
   const abrirBoneco = async () => { if (vis(q('[data-paperdoll-janela]'))) return true; await menuItem('(Character|Personagem)', '(Avatar|Equipment|Equipamento|Paperdoll)'); await sleep(600); return vis(q('[data-paperdoll-janela]')); };
   const lerEquipamento = async () => {
+    if (fantasma()) return null; // v6.7: com o fantasma o boneco está vazio (peças guardadas)
     if (!(await abrirBoneco())) return null;
     const out = [];
     for (const el of qa('[data-paperdoll-janela] [data-drop-layer]')) {
@@ -1586,6 +1602,7 @@
       }
       tentativasConexao = 0;
       if (!souDono()) { badge('outra aba já controla esta conta — esta está em espera'); return; }
+      if (tratarFantasma()) return; // v6.7
       await tratarPrompts();
       detectarEscolhaUsuario(); // v5.9.27
       { const { h, m, s } = brt();
@@ -1903,7 +1920,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _prompts: () => tratarPrompts(), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
