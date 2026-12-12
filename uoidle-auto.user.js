@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.9
+// @version      7.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -326,7 +326,10 @@
   };
   const emGrupo = () => !!q('.party-sair') || tamanhoGrupo() > 1;
   /* v5.7 helpers */
-  let tpHist = []; // v5.8.3: faltava (disjuntor de teleporte)
+  let tpHist = [], tpSemEfeito = 0; // v5.8.3: faltava (disjuntor de teleporte); v7.0: cliques sem efeito
+  /* v7.0: coordenadas na base da tela ("x 72 y 127"): primeiro um elemento cujo texto é só a coordenada (não pega linha de chat), senão o texto da página */
+  const posAtual = () => { const re = /\bx\s*(\d+)\s*y\s*(\d+)\b/i; const el = qa('div,span,p,small,b,strong').find(e => /^x\s*\d+\s*y\s*\d+$/i.test((e.textContent || '').replace(/\s+/g, ' ').trim()));
+    const m = (el ? el.textContent : document.body?.innerText || '').match(re); return m ? `${m[1]},${m[2]}` : ''; };
   const emPausa = () => LS.get('pausa.' + nomePersonagem(), 0) > Date.now(); // v5.8.3: faltava (usada em tratarPrompts desde a v5.7.0)
   const ouroAtual = () => { const t = (q('.chrome-id-moeda')?.innerText || '').replace(/[^\d]/g, ''); return t ? +t : null; };
   const classeEfetiva = () => { const n = nomePersonagem(); return classeAtual() || ((LS.get('chars', []).find(c => c.nome === n) || {}).classe || '').toLowerCase() || 'mage'; };
@@ -1119,12 +1122,19 @@
     const semVirtPosMorte = semProtecao() && Date.now() - LS.get('t.ultimaMorte.' + nomePersonagem(), 0) < (cfg.esperaVirtudeMin ?? 10) * 60e3; // v5.9.18: não volta ao líder depois de morrer sem Compassion confirmada
     if (semVirtPosMorte && btnTxt(/^(Teleport|Teleportar)$/) && Date.now() - LS.get('t.logEsperaVirt', 0) > 60e3) { LS.set('t.logEsperaVirt', Date.now()); log(`aguardando Compassion/Spirituality de ${nomePersonagem()} antes de voltar ao líder`); }
     const tp = emPausa() || pertoDoBossTp() || semVirtPosMorte || Date.now() - LS.get('t.morteJanela.' + nomePersonagem(), 0) < 3 * 60e3 ? null : btnTxt(/^(Teleport|Teleportar)$/);
-    if (tp) {
-      /* v5.7 disjuntor de ciclo de morte (morre -> volta ao líder -> morre): 4 teleportes em 4 min = sai do grupo e da caça e fica parado 3 h */
-      const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3); tpHist.push(agora);
-      /* v5.8.21: mortes já têm tratamento próprio; aqui o caso real é o jogo encerrar a sessão logo depois de entrar ('Session ended'). Em vez de deixar o personagem parado 3 h, sai do grupo e ignora esse líder por 1 h (se não for meu personagem) e procura outro grupo. */
-      if (tpHist.length >= 4) { tpHist = []; const ld = liderAtual(); log(`ALERTA: ${nomePersonagem()} voltou ao líder ${ld || '?'} 4 vezes em 4 min (a caçada encerra logo depois de entrar): saindo do grupo${ld && !ehMeu(ld) ? ` e ignorando ${ld} por 1 h` : ''}`); if (ld && !ehMeu(ld)) { const lr = LS.get('liderRuim', {}); lr[ld] = agora; LS.set('liderRuim', lr); } await sairDaCacaEsperar(); await sairDoGrupo(); LS.set('ultimoGrupo', {}); return; }
-      tp.click(); log('teleportou para o líder'); await sleep(1500);
+    if (tp && Date.now() >= LS.get('t.tpPausa', 0)) {
+      /* v7.0 (12/12, Minamoto no grupo do Aldren): o disjuntor contava CLIQUES em Teleport, então 4 cliques sem efeito em 30 s abandonavam o grupo que o usuário escolheu e davam 1 h de 'ignorado' ao líder. Agora lê a posição (x, y) antes e depois do clique: só conta como entrada o teleporte que mudou de lugar; clique sem efeito é outro caso. Grupo escolhido pelo usuário nunca é abandonado nem ignorado por esse motivo: o script espera 5 min e tenta de novo. */
+      const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3);
+      const meu = grupoDoUsuario(), ld = liderAtual();
+      const sair = async (msg) => { if (meu) { LS.set('t.tpPausa', agora + 5 * 60e3); log(`ALERTA: ${nomePersonagem()} ${msg}: grupo escolhido por você, mantenho e espero 5 min antes de tentar de novo`); return; }
+        log(`ALERTA: ${nomePersonagem()} ${msg}: saindo do grupo${ld && !ehMeu(ld) ? ` e ignorando ${ld} por 1 h` : ''}`); if (ld && !ehMeu(ld)) { const lr = LS.get('liderRuim', {}); lr[ld] = agora; LS.set('liderRuim', lr); } await sairDaCacaEsperar(); await sairDoGrupo(); LS.set('ultimoGrupo', {}); };
+      /* v5.7 disjuntor de ciclo de morte (morre -> volta ao líder -> morre) e v5.8.21 (o jogo encerra a sessão logo depois de entrar): 4 teleportes que mudaram de lugar em 4 min */
+      if (tpHist.length >= 4) { tpHist = []; await sair(`voltou ao líder ${ld || '?'} 4 vezes em 4 min (a caçada encerra logo depois de entrar)`); return; }
+      const p0 = posAtual(); tp.click(); await sleep(3000); const p1 = posAtual();
+      if (p0 && p1 && p0 === p1) {
+        tpSemEfeito++; log(`teleporte para o líder sem efeito (posição ${p0} antes e depois; ${tpSemEfeito} seguido(s))`);
+        if (tpSemEfeito >= 3) { tpSemEfeito = 0; await sair(`3 teleportes seguidos sem efeito para o líder ${ld || '?'}`); return; }
+      } else { tpSemEfeito = 0; tpHist.push(agora); log(`teleportou para o líder (posição ${p0 || '?'} -> ${p1 || '?'})`); }
     }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
     const seguir = q('.invite-body .invite-yes') || q('button.invite-yes');
