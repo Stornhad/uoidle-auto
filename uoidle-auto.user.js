@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      6.8
+// @version      6.9
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -72,7 +72,7 @@
     margemSoloFragil: -6,   // v5.7: mago/arqueiro: caçada própria com rec <= nível - 6
     pausaMorteMin: 2,      // v5.7: depois de morrer, fora da caça por N minutos
     reservaOuro: 30000,     // v5.7: virtudes só gastam o que passa dessa reserva
-    manterVirtudes: true, checarEquipamento: true, virtudesNomes: ['Compassion', 'Spirituality', 'Honesty', 'Justice'], virtudesOuroMax: 60000, durMinima: 0.15,
+    manterVirtudes: true, checarEquipamento: true, vestirDaMochila: true, virtudesNomes: ['Compassion', 'Spirituality', 'Honesty', 'Justice'], virtudesOuroMax: 60000, durMinima: 0.15,
   };
   let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
@@ -1014,6 +1014,42 @@
     if (p.lista.length && p.tent === 3) log(`ALERTA: ${nome} sem ${p.lista.join(' e ')} depois de 3 tentativas: caçando em modo conservador`);
     return true;
   };
+  /* v6.9: peça fora do corpo e dentro da mochila (Elentari e MagoMerDin ficaram ~2 h parados em 12/12 com tudo na mochila). Ao confirmar a falta, o script vê quais peças da última lista boa estão na mochila e usa o menu da peça (botão 'Equip'). Desliga com cfg.vestirDaMochila=false. */
+  const normNome = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const nomesBons = nome => {
+    const b = LS.get('equipBom.' + nome, null); if (Array.isArray(b) && b.length) return b;
+    const pre = `equip ${nome}: `, ls = LS.get('log', []); // sem lista salva: usa a última leitura completa (6+ peças) do log
+    for (let i = ls.length - 1; i >= 0; i--) { const k = ls[i].indexOf(pre); if (k < 0) continue; const t = ls[i].slice(k + pre.length); if (/NADA vestido/.test(t)) continue;
+      const nomes = t.split(', ').map(x => x.replace(/\s+\S+\/\S+$/, '').trim()).filter(Boolean); if (nomes.length >= 6) return nomes; }
+    return [];
+  };
+  const abrirMochila = async () => {
+    if (vis(q('.inventory-gump'))) return true;
+    await menuItem('(Character|Personagem)', '(Inventory|Backpack|Mochila|Invent[áa]rio|Bag|Bolsa)'); await sleep(600);
+    if (vis(q('.inventory-gump'))) return true;
+    if (await abrirBoneco()) { const bag = q('[data-paperdoll-janela] [data-drop-layer="21"]'); if (bag) { bag.click(); await sleep(700); } q('[data-equipamento-fechar]')?.click(); }
+    return vis(q('.inventory-gump'));
+  };
+  const vestirDaMochila = async (nome, itens) => {
+    if (cfg.vestirDaMochila === false || fantasma()) return 0;
+    if (Date.now() - LS.get('t.vestir.' + nome, 0) < 10 * 60e3) return 0; LS.set('t.vestir.' + nome, Date.now());
+    const quero = nomesBons(nome); if (!quero.length) { log(`vestir ${nome}: sem lista de peças conhecidas`); return 0; }
+    const vestidos = {}; itens.filter(i => i.nome && i.nome !== '?').forEach(i => { const n = normNome(i.nome); vestidos[n] = (vestidos[n] || 0) + 1; });
+    if (!(await abrirMochila())) { log(`vestir ${nome}: não consegui abrir a mochila`); return 0; }
+    const feitos = [], semPeca = [], semBotao = [];
+    for (const n of quero) {
+      const nn = normNome(n); if (vestidos[nn] > 0) { vestidos[nn]--; continue; }
+      const slot = qa('.inventory-gump .container-slot-filled').find(e => normNome(e.querySelector('[aria-label]')?.getAttribute('aria-label')) === nn);
+      if (!slot) { semPeca.push(n); continue; }
+      slot.click(); await sleep(500);
+      let m = q('.item-bag-menu'); if (!m || !vis(m)) { slot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await sleep(500); m = q('.item-bag-menu'); }
+      const bt = m && [...m.querySelectorAll('button')].find(b => /^(Equip|Equipar|Vestir)$/i.test(b.innerText.trim()));
+      if (!bt) { semBotao.push(n); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); continue; }
+      bt.click(); await sleep(700); feitos.push(n);
+    }
+    log(`vestir ${nome}: ${feitos.length} peça(s) da mochila para o corpo${feitos.length ? ' (' + feitos.join(', ') + ')' : ''}${semPeca.length ? '; não achei na mochila: ' + semPeca.join(', ') : ''}${semBotao.length ? '; sem botão Equip: ' + semBotao.join(', ') : ''}`);
+    return feitos.length;
+  };
   /* v5.7: trava simples. Todas as classes precisam de arma (mago: cajado) e peito inteiros (durabilidade > 0). Leitura que falha NÃO bloqueia: só registra. Sem compra automática: a reposição é do dono. */
   const verificarEquipamento = async () => {
     const nome = nomePersonagem(), classe = classeEfetiva();
@@ -1033,10 +1069,12 @@
       const it2 = await lerEquipamento(); if (!it2) { log('equipamento: 2ª leitura falhou (sem bloqueio)'); return 'falha'; }
       const f2 = avaliar(it2); if (f2.length) { itens = it2; faltando = f2; } else { log('equipamento: 2ª leitura completa (a 1ª foi falha de leitura)'); itens = it2; faltando = []; }
     }
+    if (faltando.length && await vestirDaMochila(nome, itens) > 0) { const it3 = await lerEquipamento(); if (it3) { itens = it3; faltando = avaliar(it3); if (!faltando.length) log(`equipamento de ${nome} recolocado a partir da mochila`); } } // v6.9
     { const ileg = itens.filter(i => i.ilegivel).length; if (ileg) log(`equipamento: ${ileg} peça(s) com tooltip ilegível (contam como presentes)`); }
     log(`equip ${nome}: ` + (itens.filter(i => i.nome).map(i => `${i.nome} ${i.dur ?? '?'}/${i.durMax ?? '?'}`).join(', ') || 'NADA vestido'));
     if (faltando.length) { log(`ALERTA: ${nome} está sem ${faltando.join(' e ')} (confirmado em 2 leituras): não caça até repor`); badge(`⚠ ${nome} sem ${faltando.join(' e ')}`); return 'falta'; }
     LS.set('semEquip.' + nome, 0); LS.set('faltaEquip.' + nome, 0);
+    { const bons = itens.filter(i => i.nome && i.nome !== '?').map(i => i.nome); if (bons.length >= 6) LS.set('equipBom.' + nome, bons); } // v6.9: última lista completa, para recolocar da mochila
     const gastos = itens.filter(i => i.dur != null && i.durMax && i.dur / i.durMax <= (['1', '2'].includes(String(i.camada)) ? (cfg.durMinimaArma ?? 0.25) : (cfg.durMinima ?? 0.15))); // v5.9.10: arma conserta com 25% (sem arma não há dano)
     if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(true); return 'reparou'; }
     return 'ok';
@@ -1922,7 +1960,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _vestir: (n, i) => vestirDaMochila(n, i), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
