@@ -1,0 +1,22 @@
+// v6.7: fantasma (janela hunt-death-gump): não lê equipamento, não teleporta, marca virtudes pendentes e espera ressuscitar
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const JAN='<div class="gump-frame hunt-death-gump">YOU DIED You are a ghost. Back to town in 58s. Your bag and your gear are kept safe and come back when you resurrect at the ankh.<button>Back to town</button></div>';
+const mk=(html)=>{const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">1</div>\nZEROUno</div>${html}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only'});const w=dom.window;
+  Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});
+  w.console.log=()=>{};w.eval(code);return w;};
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+  let w=mk(JAN); const L=k=>w.localStorage.getItem('uoAuto.'+k);
+  t('com fantasma: bloqueia o tick', w.__uoAuto._fantasma()===true);
+  t('marca a morte e as virtudes pendentes', !!L('t.fantasmaIni.ZEROUno') && /Compassion/.test(L('virtPend.ZEROUno')||''));
+  t('marca t.morteJanela (trava o teleporte)', +L('t.morteJanela.ZEROUno')>0);
+  w.document.querySelector('.hunt-death-gump').remove();
+  t('janela sumiu há instantes: ainda espera o equipamento voltar (15 s)', w.__uoAuto._fantasma()===true);
+  w.localStorage.setItem('uoAuto.t.fantasmaFim.ZEROUno',String(Date.now()-20e3));
+  t('20 s depois: libera', w.__uoAuto._fantasma()===false);
+  w=mk('<div class="gump-frame">Você é um fantasma. Voltar à cidade em 30s.</div>'); t('versão em português também vale', w.__uoAuto._fantasma()===true);
+  w=mk(''); t('sem janela de morte: nada muda', w.__uoAuto._fantasma()===false && !w.localStorage.getItem('uoAuto.virtPend.ZEROUno'));
+  w=mk(JAN); w.__uoAuto._fantasma(); w.localStorage.setItem('uoAuto.t.fantasmaIni.ZEROUno',String(Date.now()-7*60e3)); w.localStorage.setItem('uoAuto.t.fantasmaFim.ZEROUno',String(Date.now()-1e3));
+  t('fantasma há mais de 6 min: não trava para sempre', w.__uoAuto._fantasma()===false);
+  w=mk(JAN); w.__uoAuto._fantasma(); const ini1=w.localStorage.getItem('uoAuto.t.fantasmaIni.ZEROUno'); w.localStorage.setItem('uoAuto.t.fantasmaFim.ZEROUno',String(Date.now()-60e3)); w.localStorage.setItem('uoAuto.t.fantasmaIni.ZEROUno',String(Date.now()-8*60e3));
+  w.__uoAuto._fantasma(); t('segunda morte (ghost anterior terminou): novo ciclo e volta a bloquear', +w.localStorage.getItem('uoAuto.t.fantasmaIni.ZEROUno')>Date.now()-5e3);
+  console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
