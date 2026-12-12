@@ -1,0 +1,32 @@
+// v6.9: recoloca peças da mochila no corpo (menu da peça > Equip) quando o equipamento está fora
+const {JSDOM}=require('jsdom');const fs=require('fs');const code=fs.readFileSync(require('path').join(__dirname,'..','uoidle-auto.user.js'),'utf8');
+const PECAS=['Shadow iron platemail gloves','Dull copper order shield','Ring of the Elements','Orcish Visage','Heart of the Lion','Leggings of Bane','Voice of the Fallen King','Shadow iron platemail arms','Bracelet'];
+const mk=(naMochila,{semBotao=false}={})=>{
+  const slots=naMochila.map(n=>`<div class="container-slot container-slot-filled" data-n="${n}"><span class="art-stack" role="img" aria-label="${n}"></span></div>`).join('');
+  const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">77</div>\nElentari</div><div class="gump-frame inventory-gump">Backpack | 381/520 ${slots}</div></body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only'});const w=dom.window;
+  Object.defineProperty(w.HTMLElement.prototype,'offsetParent',{get(){return this.parentNode}});Object.defineProperty(w.HTMLElement.prototype,'innerText',{get(){return this.textContent}});
+  w.console.log=()=>{};w.eval(code);const d=w.document;w.equipados=[];
+  d.querySelectorAll('.container-slot-filled').forEach(s=>s.addEventListener('click',()=>{d.querySelector('.item-bag-menu')?.remove();const m=d.createElement('div');m.className='item-bag-menu';m.setAttribute('role','menu');
+    m.innerHTML=(semBotao?'':'<button role="menuitem">Equip</button>')+'<button role="menuitem">Mark as spare</button><button role="menuitem">Destroy</button>';d.body.appendChild(m);
+    const eq=m.querySelector('button');if(!semBotao)eq.addEventListener('click',()=>{w.equipados.push(s.dataset.n);s.remove();m.remove();});}));
+  return w;};
+const LOG=l=>JSON.stringify(l);
+(async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
+  let w=mk(PECAS.concat(['shirt','fancy dress','144 arrow']));
+  w.localStorage.setItem('uoAuto.equipBom.Elentari',JSON.stringify(PECAS));
+  let n=await w.__uoAuto._vestir('Elentari',[{camada:'1',nome:'Shadow iron broadsword'}]);
+  t('equipa as 9 peças da lista, nenhuma além delas',n===9&&w.equipados.length===9&&!w.equipados.includes('shirt')&&!w.equipados.includes('fancy dress'));
+  n=await w.__uoAuto._vestir('Elentari',[]);
+  t('segunda chamada em menos de 10 min não repete',n===0);
+  w=mk(PECAS.slice(0,3)); w.localStorage.setItem('uoAuto.equipBom.Elentari',JSON.stringify(PECAS));
+  n=await w.__uoAuto._vestir('Elentari',[]); t('peça que não está na mochila: equipa o resto e avisa',n===3&&/não achei na mochila/.test(w.localStorage.getItem('uoAuto.log')));
+  w=mk(PECAS); w.localStorage.setItem('uoAuto.equipBom.Elentari',JSON.stringify(PECAS));
+  n=await w.__uoAuto._vestir('Elentari',PECAS.slice(0,5).map((x,i)=>({camada:String(i+3),nome:x})));
+  t('peça já vestida não é equipada de novo',n===4&&!w.equipados.includes(PECAS[0])&&w.equipados.includes('Bracelet'));
+  w=mk(PECAS,{semBotao:true}); w.localStorage.setItem('uoAuto.equipBom.Elentari',JSON.stringify(PECAS));
+  n=await w.__uoAuto._vestir('Elentari',[]); t('menu sem botão Equip: não quebra e registra',n===0&&/sem botão Equip/.test(w.localStorage.getItem('uoAuto.log')));
+  w=mk(PECAS); w.localStorage.setItem('uoAuto.log',LOG(['12/12 09:58:14 equip Elentari: Shadow iron platemail gloves 791/816, Dull copper order shield 460/531, Ring of the Elements ?/?, Orcish Visage 510/510, Heart of the Lion 395/510, Leggings of Bane 448/510, Voice of the Fallen King 483/510, Shadow iron platemail arms 784/816, Shadow iron broadsword 56/329, Bracelet ?/?','12/12 12:59:28 equip Elentari: Shadow iron broadsword 52/329']));
+  const l=w.__uoAuto._nomesBons('Elentari'); t('sem lista salva: lê a última leitura completa do log (10 peças)',l.length===10&&l[4]==='Heart of the Lion'&&l[2]==='Ring of the Elements');
+  w=mk(PECAS); w.__uoAuto.set({vestirDaMochila:false}); w.localStorage.setItem('uoAuto.equipBom.Elentari',JSON.stringify(PECAS));
+  n=await w.__uoAuto._vestir('Elentari',[]); t('desligado por config: não faz nada',n===0&&w.equipados.length===0);
+  console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
