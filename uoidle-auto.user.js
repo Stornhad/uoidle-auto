@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      7.0
+// @version      7.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -10,7 +10,19 @@
 
 (() => {
   'use strict';
-  if (window.__uoAuto) window.__uoAuto.stop();
+  /* v7.1: script instalado duas vezes no Tampermonkey (as duas cópias rodam na mesma janela e 'ativo' saía 2x): a cópia de versão igual ou mais nova que já está ativa vence.
+     Esta cópia só substitui uma versão mais antiga; a antiga para (timers e o ciclo em andamento, pela marca 'encerrado'). */
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.1';
+  const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
+  const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
+    a.push(d.toLocaleDateString('pt-BR').slice(0, 5) + ' ' + d.toLocaleTimeString('pt-BR') + ' ' + m); while (a.length > 1500) a.shift(); localStorage.setItem(k, JSON.stringify(a)); } catch {} };
+  if (window.__uoAuto) {
+    const vOutra = String(window.__uoAuto.version || '0');
+    if (cmpVer(vOutra, VERSAO) >= 0) { if (window.__uoAutoDupAviso !== VERSAO + '|' + vOutra) { window.__uoAutoDupAviso = VERSAO + '|' + vOutra; const m = `outra cópia do script já está ativa (v ${vOutra}): esta cópia (v ${VERSAO}) não inicia — remova a duplicada no Tampermonkey`; if (typeof window.__uoAuto._log === 'function') window.__uoAuto._log(m); else avisoDuplicada(m); } return; }
+    try { window.__uoAuto.stop(); } catch {}
+  }
+  let encerrado = false; // v7.1: stop() marca; o ciclo em andamento desta cópia aborta na próxima espera
 
   // =====================================================================
   // CONFIGURAÇÃO (pode mudar pelo console: __uoAuto.set({ margem: 5 }))
@@ -59,6 +71,7 @@
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
     reagenteMinimo: 500,    // v5.8.19: estoque mínimo de cada reagente usado
+    lootDesligar: ['Hunt food', 'Leather'], // v7.1: desliga 'Take <item>' no painel da caçada (mago também 'Bandages'); [] desliga o recurso
     reagenteGatilho: 50,    // v5.8.19: só vai à cidade por reagente abaixo disto (ou de 15 min de uso)
     xpMinimoHora: 15,       // v5.8.22: abaixo disto por 1 h na mesma caçada, troca (0 desliga)
     horasEstoque: 4,        // v5.8.6: reabastecimento compra só até N horas de consumo medido de cada item
@@ -240,7 +253,7 @@
   })();
   /* v5.8.20: pausa de verdade: gravada no navegador (sobrevive a recarga) e toda espera interna aborta a ação em andamento */
   const estaPausado = () => { try { return JSON.parse(localStorage.getItem('uoAuto.pausado') || 'false') === true; } catch { return false; } };
-  const sleep = ms => new Promise((r, j) => TW.timeout(() => (estaPausado() ? j(new Error('pausado')) : r()), ms));
+  const sleep = ms => new Promise((r, j) => TW.timeout(() => (estaPausado() || encerrado ? j(new Error('pausado')) : r()), ms)); // v7.1: cópia encerrada também aborta
   const vis = el => el && el.offsetParent !== null;
   const q = s => [...document.querySelectorAll(s)].find(vis);
   const qa = s => [...document.querySelectorAll(s)].filter(vis);
@@ -409,12 +422,86 @@
   const taxas = () => LS.get('consumo.' + nomePersonagem(), { taxa: {} }).taxa;
   const peso = () => { const p = qa('[role=progressbar]').find(e => /Weight|Peso/i.test(e.getAttribute('aria-label') || '')); if (p) return { atual: +p.getAttribute('aria-valuenow'), max: +p.getAttribute('aria-valuemax') };
     const m = (document.querySelector('.inventory-gump')?.textContent || '').match(/(?:Backpack|Mochila)\s*\|?\s*(\d+)\s*\/\s*(\d+)/i); return m ? { atual: +m[1], max: +m[2] } : null; }; // v5.9.15: a barra de peso saiu do topo (jogo 04/12); lê da mochila
+  /* v7.1 TRAVA DE MOCHILA PESADA (12/12: Stornhad ficou ~1 h com 384/380 e 'Mochila cheia ou pesada demais' na janela de caça, abrindo e largando a mesma caçada própria).
+     Com peso >= 95% do máximo, ou a mensagem do jogo na tela, marca pesado.<nome>: não abre nem entra em caçada, não reabastece e passa a vez a outro personagem livre.
+     A marca vale 30 min (a rotação volta a testar depois) e é apagada quando o peso cai abaixo de 90%. O script não vende, não guarda no banco e não destrói nada: quem esvazia é o usuário. */
+  const RE_MOCHILA_CHEIA = /mochila cheia ou pesada demais|backpack (is )?(full|too heavy)/i;
+  const msgMochilaCheia = () => qa('div,span,p,small,strong,b,li,em').find(e => { const t = e.textContent || ''; return t.length < 200 && RE_MOCHILA_CHEIA.test(t) && !e.closest('[class*=chat]'); }) || null;
+  const pesadoAtivo = nome => !!nome && LS.get('pesado.' + nome, 0) > Date.now() - 30 * 60e3;
+  /* devolve { pesado, atual, max, msg }; pesado = este personagem não deve caçar agora */
+  const checarPeso = () => {
+    const nome = nomePersonagem(); if (!nome) return { pesado: false };
+    const pz = peso(), ok = !!pz && pz.max > 0 && Number.isFinite(pz.atual), msg = !!msgMochilaCheia();
+    const cheio = (ok && pz.atual >= 0.95 * pz.max) || (msg && !(ok && pz.atual < 0.9 * pz.max)); // v7.1: mensagem velha na tela não vale se o peso já caiu abaixo de 90%
+    const txt = ok ? `${pz.atual}/${pz.max}` : '?/?';
+    if (cheio) {
+      LS.set('pesado.' + nome, Date.now());
+      if (Date.now() - LS.get('t.logPesado.' + nome, 0) > 30 * 60e3) { LS.set('t.logPesado.' + nome, Date.now()); log(`ALERTA: ${nome} com a mochila pesada (${txt}${msg ? ', aviso do jogo na tela' : ''}): não abro caçada até liberar peso`); }
+      return { pesado: true, atual: pz?.atual, max: pz?.max, msg };
+    }
+    if (LS.get('pesado.' + nome, 0)) {
+      if (ok && pz.atual < 0.9 * pz.max) { LS.set('pesado.' + nome, 0); LS.set('t.logPesado.' + nome, 0); log(`${nome}: mochila liberada (${txt}): volto a caçar`); return { pesado: false, atual: pz.atual, max: pz.max }; }
+      if (pesadoAtivo(nome)) return { pesado: true, atual: pz?.atual, max: pz?.max, msg }; // v7.1: entre 90% e 95%, a marca segue até vencer (30 min)
+    }
+    return { pesado: false, atual: pz?.atual, max: pz?.max };
+  };
+  /* v7.1: no ciclo. Pesado e caçando normalmente (abaixo do máximo, sem aviso do jogo): termina a caçada atual sem abrir outra.
+     Caçada impossível (aviso do jogo, peso no máximo ou fora da caçada): sai da caçada e do grupo (o escolhido por você fica) e passa a vez como o 'semEquip';
+     sem outro personagem livre (ou conta com um só), fica parado com o selo, sem entrar e sair em loop. */
+  const tratarPesado = async nome => {
+    const st = checarPeso(); if (!st.pesado) return false;
+    const txt = st.atual != null && st.max ? `${st.atual}/${st.max}` : '?/?';
+    const impossivel = !cacando() || st.msg || (st.atual != null && st.max > 0 && st.atual >= st.max);
+    if (!impossivel) { badge(`mochila pesada (${txt}): termino esta caçada e não abro outra`); return true; }
+    if (cacando()) await sairDaCacaEsperar();
+    if (emGrupo() && !grupoDoUsuario()) await sairDoGrupo();
+    const chars = LS.get('chars', []), zs = LS.get('zerados', {});
+    const livre = c => c.nome !== nome && !foraRotacao(c) && !(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !pesadoAtivo(c.nome)
+      && !(LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5);
+    if (cfg.trocarPersonagem !== false && chars.length > 1 && chars.some(livre) && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
+      log(`${nome} com a mochila pesada (${txt}): passo a vez a outro personagem (volto a testar em ~30 min)`);
+      LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); return true;
+    }
+    badge(`⚠ ${nome}: mochila pesada (${txt}) — esvazie a mochila; sem caçar até lá`); return true;
+  };
+  /* v7.1 FILTRO DE LOOT: o painel da caçada (aba Hunt > 'Take loot') tem um interruptor 'Take <item>' por item que o monstro dá. Comida de caçada e couro só pesam
+     (o Stornhad tinha ~178 Hunt food na mochila). Desliga os itens de cfg.lootDesligar (mago também 'Bandages'). Não navega pelos menus: só age com o painel já aberto.
+     Não se sabe se o jogo guarda a escolha entre caçadas, então reaplica no máximo a cada 5 min por personagem e só registra quando mudou algo. */
+  const lootAlvos = () => { const l = Array.isArray(cfg.lootDesligar) ? cfg.lootDesligar.filter(Boolean).map(String) : ['Hunt food', 'Leather']; if (!l.length) return [];
+    if (!usaBandagem() && !l.some(x => /^bandages?$/i.test(x.trim()))) l.push('Bandages'); return l; };
+  const normLoot = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/s$/, '');
+  const ajustarLoot = async (forcar) => {
+    const nome = nomePersonagem(), alvos = lootAlvos(); if (!nome || !alvos.length) return null;
+    let sec = q('[data-hunt-loot-filtro]'), abaAntes = null;
+    if (!sec) { // painel aberto em outra aba (Session / Hunting bot): passa para a aba Hunt e depois volta
+      const abas = qa('.hunt-ativo-toggle'); if (!abas.length) return null;
+      if (!forcar && Date.now() - LS.get('t.loot.' + nome, 0) < 5 * 60e3) return null;
+      const hunt = abas.find(b => /^(Hunt|Caça|Caca)$/i.test((b.innerText || b.textContent || '').trim()));
+      if (!hunt || hunt.classList.contains('is-on')) { LS.set('t.loot.' + nome, Date.now()); return null; }
+      abaAntes = abas.find(b => b.classList.contains('is-on')) || null; hunt.click(); await sleep(400); sec = q('[data-hunt-loot-filtro]');
+      if (!sec) { LS.set('t.loot.' + nome, Date.now()); abaAntes?.click(); return null; }
+    } else if (!forcar && Date.now() - LS.get('t.loot.' + nome, 0) < 5 * 60e3) return null;
+    LS.set('t.loot.' + nome, Date.now());
+    const cab = sec.querySelector('.hunt-expansivel-cabeca');
+    if (cab && (!sec.classList.contains('is-aberta') || cab.getAttribute('aria-expanded') === 'false') && !sec.querySelector('[role=switch]')) { cab.click(); await sleep(400); }
+    else if (cab && cab.getAttribute('aria-expanded') === 'false') { cab.click(); await sleep(400); }
+    const quer = new Set(alvos.map(normLoot)), feitos = [];
+    for (const row of sec.querySelectorAll('[title]')) {
+      const m = (row.getAttribute('title') || '').match(/^(?:Take|Pegar|Coletar)\s+(.+)$/i); if (!m || !quer.has(normLoot(m[1]))) continue;
+      const sw = row.querySelector('[role=switch]'); if (!sw || sw.disabled || sw.getAttribute('aria-checked') !== 'true') continue;
+      sw.click(); await sleep(250); feitos.push(m[1].trim());
+    }
+    if (abaAntes) { abaAntes.click(); await sleep(200); }
+    if (feitos.length) log(`loot: desliguei ${feitos.join(', ')} (${nome})`);
+    return feitos;
+  };
 
   // Monta a lista de compras: divide o peso livre entre os itens usados, na proporção do consumo
   /* v5.9.18: a munição da arma na mão tem consumo mínimo mesmo sem medição (o Hasheed trocou arco por besta e ficou sem bolts: o consumo só existia para arrows) */
   const municaoDaArma = () => { const a = LS.get('arma.' + nomePersonagem(), ''); if (/crossbow|besta/i.test(a)) return 'bolt'; if (/bow|arco/i.test(a)) return 'arrow'; return null; };
   const taxasArma = () => { const tx = { ...taxas() }; const m = municaoDaArma(); if (m) { const o = m === 'bolt' ? 'arrow' : 'bolt'; tx[m] = Math.max(tx[m] || 0, tx[o] || 0, 100); } return tx; };
   const listaDeCompras = (sup) => {
+    if (pesadoAtivo(nomePersonagem())) return []; // v7.1: mochila pesada: nada de compras até o usuário liberar peso
     const l = listaDeCompras0(sup), tx = taxas(), pz = peso();
     // bandagem no fim: compra garantida (mesmo com a mochila pesada ou sem consumo medido) — é o que mantém vivo
     if (!jogoCuida('bandage') && usaBandagem() && (sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
@@ -806,12 +893,12 @@
       if (forcar && chars.some(c => c.nome === forcar)) { alvo = chars.find(c => c.nome === forcar); LS.set('forcar', null); }
       else if (LS.get('escolher', false)) {
         // prefere quem não está zerado (ou o que zerou há mais tempo); empate -> maior nível
-        const bloq = c => LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5 || LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5;
+        const bloq = c => LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5 || LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5 || pesadoAtivo(c.nome); // v7.1: mochila pesada (30 min, depois testa de novo)
         const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !bloq(c) && !foraRotacao(c));
         if (!livres.length && chars.find(c => c.nome === ativo && !bloq(c))) alvo = chars.find(c => c.nome === ativo);
         else if (!livres.length) { // todos travados: espera 5 min entre tentativas e testa quem foi travado há mais tempo
-          if (Date.now() - LS.get('t.todosBloq', 0) < 300e3) { badge('todos os personagens sem equipamento ou parados: aguardando 5 min'); return; }
-          LS.set('t.todosBloq', Date.now()); const ts = c => Math.max(LS.get('semEquip.' + c.nome, 0), LS.get('parado.' + c.nome, 0));
+          if (Date.now() - LS.get('t.todosBloq', 0) < 300e3) { badge('todos os personagens sem equipamento, parados ou com a mochila pesada: aguardando 5 min'); return; }
+          LS.set('t.todosBloq', Date.now()); const ts = c => Math.max(LS.get('semEquip.' + c.nome, 0), LS.get('parado.' + c.nome, 0), LS.get('pesado.' + c.nome, 0));
           alvo = chars.filter(c => !foraRotacao(c)).sort((a, b) => ts(a) - ts(b))[0] || chars.find(c => c.nome === ativo) || chars[0]; // v6.5: o fallback 'todos travados' ignorava foraRotacao (o Hasheed entrou quando o MagoMerDin ficou sem arma e a Elentari estava sem energia)
         } else alvo = livres.sort((a, b) => cfg.rotacaoMenorNivel === false ? b.nivel - a.nivel : a.nivel - b.nivel)[0]; // // menor nível primeiro: sobe mais níveis por hora nos grupos fortes
       } else alvo = chars.find(c => c.nome === ativo && !foraRotacao(c)) || chars.filter(c => !foraRotacao(c)).sort((a, b) => (b.nivel || 0) - (a.nivel || 0))[0] || chars[0]; // v6.2: foraRotacao vale também para o último personagem no mundo (ZEROUno recém-criado voltava sempre)
@@ -1391,6 +1478,17 @@
     const mn = inp(), mx = dlg.querySelector('[data-party-faixa-max]');
     return { min: mn && !mn.disabled ? mn.value : null, max: mx && !mx.disabled ? mx.value : null };
   };
+  /* v7.1 CAÇADA PRÓPRIA INÚTIL (12/12: Stornhad nv 80 reabria ratman/fácil rec 35 a 0,0%/h a cada 15 min). Olha o que o personagem mediu nessa família em grupo de até 2 (24 h, trechos de 10+ min):
+     o último trecho ~0%/h, ou rec 30+ abaixo do nível com os 2 últimos abaixo de 1%/h = inútil. A família vai para famFraca (1 h, o mesmo do rendimento baixo) e melhorCaca dá a próxima;
+     se a que sobrar for a do piso (a mais fácil da tabela, que ignora famFraca), não abre nada e o ciclo segue procurando grupo público. Caçada fixa (cacaFixa) não é tocada. */
+  const cacaInutil = (alvo, nivel) => {
+    if (!alvo || alvo.fixa || !alvo.fam) return null; const nome = nomePersonagem();
+    const hs = LS.get('xp.hist', []).filter(h => h.nome === nome && h.fam === alvo.fam && (h.grupo || 1) <= 2 && (h.min || 0) >= 10 && Date.now() - h.ts < 24 * 36e5); if (!hs.length) return null;
+    const ph = h => h.ganho / h.min * 60, ult = ph(hs[hs.length - 1]);
+    if (ult < 0.1) return `rendeu ${ult.toFixed(1)}%/h da última vez`;
+    if (alvo.rec != null && nivel && alvo.rec < nivel - 30 && hs.length >= 2 && hs.slice(-2).every(h => ph(h) < 1)) return `rec ${alvo.rec} muito abaixo do nível ${nivel} e as 2 últimas abaixo de 1%/h`;
+    return null;
+  };
   const abrirGrupoProprio = async (nivel) => {
     if (!melhorCaca(nivel)) { if (Date.now() - LS.get('t.logSemCaca', 0) > 10 * 60e3) { LS.set('t.logSemCaca', Date.now()); log(`sem caçada própria adequada${bestiarioPronto() ? '' : ' (bestiário vazio: tento ler de novo em 5 min)'}`); } return false; }
     if (!(await abrirCaca())) { log('não consegui abrir a janela de caça'); return false; }
@@ -1398,7 +1496,11 @@
     if (q('[data-hunt-escolhido]')) { q('[data-passo-trocar="1"]')?.click(); await sleep(500); }
     try { await coletarSessoes(); } catch (e) { if (estaPausado()) throw e; } // v5.9
     let alvo = null; // v5.9.26: confere a ficha do jogo; recomendada acima do teto -> próxima melhor (até 5)
-    for (let i = 0; i < 5; i++) { alvo = melhorCaca(nivel); if (!alvo || alvo.fixa || alvo.piso) break;
+    for (let i = 0; i < 5; i++) { alvo = melhorCaca(nivel); if (!alvo || alvo.fixa) break;
+      { const mot = cacaInutil(alvo, nivel); /* v7.1: caçada própria que já rendeu ~0%/h não é reaberta em loop */
+        if (mot && alvo.piso) { if (Date.now() - LS.get('t.logInutil', 0) > 30 * 60e3) { LS.set('t.logInutil', Date.now()); log(`nenhuma caçada própria que renda XP no nível ${nivel}: não reabro ${alvo.card}/${alvo.dif} (${mot}); sigo procurando grupo público`); } alvo = null; break; }
+        if (mot) { const ff = LS.get('famFraca.' + nomePersonagem(), {}); ff[alvo.fam] = Date.now(); LS.set('famFraca.' + nomePersonagem(), ff); log(`caçada própria ${alvo.card}/${alvo.dif} sem XP (${mot}): evito por 1 h e escolho outra`); alvo = null; continue; } }
+      if (alvo.piso) break;
       let fr = null; try { fr = await lerFicha(alvo.card, alvo.dif); } catch (e) { if (estaPausado()) throw e; }
       if (fr) alvo.recJogo = fr.rec;
       if (!fr || !fichaAlta(alvo.card, alvo.dif, nivel)) break;
@@ -1421,6 +1523,7 @@
       } else log('botão de caçada pública não encontrado, iniciando mesmo assim');
     }
     const start = q('.hunt-start'); if (start) { start.click(); await sleep(1500); }
+    try { await ajustarLoot(true); } catch (e) { if (estaPausado() || encerrado) throw e; } // v7.1: a janela da caçada já está aberta: aplica o filtro de loot na caçada nova
     LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() });
     LS.set('t.trocarParaGrupo', Date.now()); // v5.9.18: o relógio dos 15 min começa ao abrir (saía 3 s depois de abrir a caçada da missão)
     log(`abriu grupo público: ${alvo.card} / ${alvo.dif}${alvo.missao ? ' [missão da guilda]' : ''} (rec ${alvo.rec}${alvo.recJogo != null ? `, jogo ${alvo.recJogo}` : ''}, você ${nivel})${faixa && (faixa.min || faixa.max) ? ` faixa ${faixa.min || '-'}–${faixa.max || '-'}` : ''}`);
@@ -1631,6 +1734,7 @@
     } catch {}
   };
   const tick = async () => {
+    if (encerrado) return; // v7.1: cópia substituída por outra mais nova
     ultimoTick = Date.now();
     if (estaPausado()) { badge('⏸ pausado (clique para retomar)'); return; } // v5.8.20
     /* v5.8.15: um passo que espera algo da tela que nunca aparece prendia o ciclo para sempre (o jogo seguia caçando, o script parava: virtudes, troca, reparo). Preso há mais de 5 min: registra o último passo e recarrega a página (o mesmo recurso do vigia de 15 min). Não libera o ciclo sem recarregar, para não rodar dois ao mesmo tempo. */
@@ -1709,6 +1813,8 @@
           LS.set('prog.' + nome, { v: pr, t: Date.now() });
         }
         if (nome && LS.get('parado.' + nome, 0) > Date.now() - 3 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } }
+      if (nome && !noBoss && await tratarPesado(nome)) return; // v7.1: mochila pesada: não caça, passa a vez
+      if (nome && !noBoss) { try { await ajustarLoot(); } catch (e) { if (estaPausado() || encerrado) throw e; } } // v7.1: filtro de loot (só com o painel da caçada aberto)
       /* v5.7 EQUIPAMENTO: a cada 30 min, no login e logo depois de morrer. Sem arma/cajado/peito não caça; passa a vez. Leitura que falha não bloqueia. */
       if (cfg.checarEquipamento !== false && nome && !janelaBoss() && (Date.now() - LS.get('t.equip.' + nome, 0) > 30 * 60e3 || LS.get('mortes.recente', 0) > LS.get('t.equip.' + nome, 0))) {
         LS.set('t.equip.' + nome, Date.now());
@@ -1900,7 +2006,7 @@
       }
       descansando.avisado = false;
       await cuidarCaca();
-    } catch (e) { if (e && e.message === 'pausado') badge('⏸ pausado (clique para retomar)'); else log('erro: ' + e.message); }
+    } catch (e) { if (encerrado) { /* v7.1: cópia encerrada */ } else if (e && e.message === 'pausado') badge('⏸ pausado (clique para retomar)'); else log('erro: ' + e.message); }
     finally { ocupado = false; try { fecharJanelasDoScript(janelasAntes); } catch {} }
   };
 
@@ -1958,21 +2064,27 @@
     diaSet(d); } catch { /* nunca derruba nada */ } };
   TW.interval(amostrarDia, 60e3);
 
-  window.__uoAuto = {
-    version: (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '6.3', // v5.9.21: lia '5.9.17' fixo
+  const api = {
+    version: VERSAO, // v5.9.21: lia '5.9.17' fixo; v7.1: VERSAO (compara cópias duplicadas)
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
     set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
-    start() { if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); } log('ativo'); },
+    start() { encerrado = false; if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); log('ativo'); } }, // v7.1: 'ativo' só quando liga de fato (cópia duplicada religando não repete)
     async trocar(nome) { /* v6.2: __uoAuto.trocar('ZERO') sai do personagem atual e entra com o escolhido */ if (!nome) return 'informe o nome'; LS.set('forcar', nome); LS.set('ativo', nome); LS.set('ultimaTroca', Date.now()); log(`troca pedida pelo usuário: ${nome}`); try { await sairDaCacaEsperar(); } catch {} await sairDoPersonagem(); return 'ok'; },
     pausar() { LS.set('pausado', true); log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
     retomar() { LS.set('pausado', false); try { if (emGrupo() && !souLider() && liderAtual()) { LS.set('grupoUsuario', { lider: liderAtual(), nome: nomePersonagem(), t: Date.now() }); log(`grupo escolhido por você: ${liderAtual()} (mantenho; só saio se acabar, o líder parar ou para o boss)`); } } catch {} ultimoProgresso = Date.now(); ultimoTick = Date.now(); membroParadoDesde = null; ociosoDesde = null; log('retomado pelo usuário'); badge('retomando…'); if (!timer) window.__uoAuto.start(); }, // v5.9: o tempo pausado não conta como '15 min sem caçar'
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
-    stop() { if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; },
-    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _vestir: (n, i) => vestirDaMochila(n, i), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    stop() { encerrado = true; if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; }, // v7.1: marca 'encerrado' (o ciclo em andamento sai)
+    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i) => vestirDaMochila(n, i), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
   };
   save();
+  /* v7.1: uma cópia ANTIGA instalada junto (sem esta regra) chama stop() nesta e grava a dela em window.__uoAuto. A propriedade com setter recusa versão mais antiga:
+     para a antiga e religa esta. Versão igual ou mais nova é aceita (ela já parou esta pelo stop()). */
+  let apiAtiva = api;
+  try { Object.defineProperty(window, '__uoAuto', { configurable: true, enumerable: true, get: () => apiAtiva,
+    set: v => { if (v && v !== api && apiAtiva === api && cmpVer(String(v.version || '0'), VERSAO) < 0) { try { v.stop(); } catch {} log(`cópia antiga do script (v ${v.version}) tentou assumir: mantenho a v ${VERSAO} — remova a duplicada no Tampermonkey`); api.start(); return; } apiAtiva = v; } });
+  } catch { window.__uoAuto = api; }
   window.__uoAuto.start();
 })();
