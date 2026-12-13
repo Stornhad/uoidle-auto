@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      7.1
+// @version      7.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -468,7 +468,9 @@
      (o Stornhad tinha ~178 Hunt food na mochila). Desliga os itens de cfg.lootDesligar (mago também 'Bandages'). Não navega pelos menus: só age com o painel já aberto.
      Não se sabe se o jogo guarda a escolha entre caçadas, então reaplica no máximo a cada 5 min por personagem e só registra quando mudou algo. */
   const lootAlvos = () => { const l = Array.isArray(cfg.lootDesligar) ? cfg.lootDesligar.filter(Boolean).map(String) : ['Hunt food', 'Leather']; if (!l.length) return [];
-    if (!usaBandagem() && !l.some(x => /^bandages?$/i.test(x.trim()))) l.push('Bandages'); return l; };
+    if (!usaBandagem() && !l.some(x => /^bandages?$/i.test(x.trim()))) l.push('Bandages');
+    if (cfg.lootPocoes !== false) l.push('*potion'); // v7.2: poções do loot pesam e quase não são usadas (Stornhad, 13/12); as necessárias o reabastecimento compra. '*texto' = qualquer item que contenha o texto
+    return l; };
   const normLoot = s => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/s$/, '');
   const ajustarLoot = async (forcar) => {
     const nome = nomePersonagem(), alvos = lootAlvos(); if (!nome || !alvos.length) return null;
@@ -485,9 +487,9 @@
     const cab = sec.querySelector('.hunt-expansivel-cabeca');
     if (cab && (!sec.classList.contains('is-aberta') || cab.getAttribute('aria-expanded') === 'false') && !sec.querySelector('[role=switch]')) { cab.click(); await sleep(400); }
     else if (cab && cab.getAttribute('aria-expanded') === 'false') { cab.click(); await sleep(400); }
-    const quer = new Set(alvos.map(normLoot)), feitos = [];
+    const quer = new Set(alvos.filter(a => !a.startsWith('*')).map(normLoot)), contem = alvos.filter(a => a.startsWith('*')).map(a => normLoot(a.slice(1))), feitos = [];
     for (const row of sec.querySelectorAll('[title]')) {
-      const m = (row.getAttribute('title') || '').match(/^(?:Take|Pegar|Coletar)\s+(.+)$/i); if (!m || !quer.has(normLoot(m[1]))) continue;
+      const m = (row.getAttribute('title') || '').match(/^(?:Take|Pegar|Coletar)\s+(.+)$/i); if (!m || !(quer.has(normLoot(m[1])) || contem.some(c => c && normLoot(m[1]).includes(c)))) continue;
       const sw = row.querySelector('[role=switch]'); if (!sw || sw.disabled || sw.getAttribute('aria-checked') !== 'true') continue;
       sw.click(); await sleep(250); feitos.push(m[1].trim());
     }

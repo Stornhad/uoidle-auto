@@ -21,7 +21,7 @@ const L=(w,k)=>w.localStorage.getItem('uoAuto.'+k);const LOG=w=>L(w,'log')||'';
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 1) filtro de loot ---------- */
   let w=mk({nome:'Elentari',classe:'warrior',corpo:secao()});
-  t('guerreiro: alvos = Hunt food, Leather', JSON.stringify(w.__uoAuto._lootAlvos())==='["Hunt food","Leather"]');
+  t('guerreiro: alvos = Hunt food, Leather', JSON.stringify(w.__uoAuto._lootAlvos())==='["Hunt food","Leather","*potion"]');
   let r=await w.__uoAuto._loot();
   t('guerreiro: desliga Hunt food e Leather', JSON.stringify(r)==='["Hunt food","Leather"]' && sw(w,'Hunt food')==='false' && sw(w,'Leather')==='false');
   t('guerreiro: Bandages fica ligada', sw(w,'Bandages')==='true' && !w.cliques.includes('Take Bandages'));
@@ -30,7 +30,7 @@ const L=(w,k)=>w.localStorage.getItem('uoAuto.'+k);const LOG=w=>L(w,'log')||'';
   w.localStorage.setItem('uoAuto.t.loot.Elentari','0'); const nlog=JSON.parse(LOG(w)).length;
   r=await w.__uoAuto._loot(); t('depois de 5 min: já desligados não são clicados nem registrados', Array.isArray(r) && r.length===0 && w.cliques.length===2 && JSON.parse(LOG(w)).length===nlog);
   w=mk({corpo:secao()});
-  t('mago: alvos incluem Bandages', JSON.stringify(w.__uoAuto._lootAlvos())==='["Hunt food","Leather","Bandages"]');
+  t('mago: alvos incluem Bandages', JSON.stringify(w.__uoAuto._lootAlvos())==='["Hunt food","Leather","Bandages","*potion"]');
   r=await w.__uoAuto._loot(); t('mago: desliga também Bandages', r.length===3 && ['Bandages','Hunt food','Leather'].every(x=>sw(w,x)==='false') && /loot: desliguei Bandages, Hunt food, Leather \(Stornhad\)/.test(LOG(w)));
   w=mk({classe:'warrior',nome:'Elentari',corpo:secao({itens:[['Bandages',7,true],['Hunt food',30,false],['Leather',12,true],['Gold',100,true]]})});
   r=await w.__uoAuto._loot(); t('item já desligado não é clicado; item fora da lista fica', JSON.stringify(w.cliques)==='["Take Leather"]' && sw(w,'Gold')==='true' && sw(w,'Hunt food')==='false');
