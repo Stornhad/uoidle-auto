@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      7.2
+// @version      7.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -10,13 +10,18 @@
 
 (() => {
   'use strict';
+  /* v7.3 (15/12): 1) virtudes: depois de cada morte/fantasma confere TODAS (Compassion, Spirituality, Honesty, Justice), compra só as desligadas; checagem periódica a cada 30 min no máximo, antes das rotinas que encerram o ciclo.
+     2) reagentes de mago: a taxa de consumo não cai com o estoque zerado (piso enquanto houve uso recente) e há um piso fixo por reagente (cfg.reagPiso, 200, reduzido pelo peso livre).
+     3) disjuntor de grupo próprio parado: diagnóstico da janela da caçada; 3 seguidos = ALERTA, família evitada 1 h, passa a vez e só grupos de outros por 30 min.
+     4) aviso externo opcional (cfg.webhookUrl, desligado): linhas ALERTA e resumo diário às 07:00 BRT; __uoAuto.testarWebhook().
+     5) log de até 6000 linhas (corta pela metade se o armazenamento encher), diário de 30 dias com mortes/alertas/virtudes/reposições, __uoAuto.resumo(dias). */
   /* v7.1: script instalado duas vezes no Tampermonkey (as duas cópias rodam na mesma janela e 'ativo' saía 2x): a cópia de versão igual ou mais nova que já está ativa vence.
      Esta cópia só substitui uma versão mais antiga; a antiga para (timers e o ciclo em andamento, pela marca 'encerrado'). */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.1';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.3';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
-    a.push(d.toLocaleDateString('pt-BR').slice(0, 5) + ' ' + d.toLocaleTimeString('pt-BR') + ' ' + m); while (a.length > 1500) a.shift(); localStorage.setItem(k, JSON.stringify(a)); } catch {} };
+    a.push(d.toLocaleDateString('pt-BR').slice(0, 5) + ' ' + d.toLocaleTimeString('pt-BR') + ' ' + m); while (a.length > 6000) a.shift(); localStorage.setItem(k, JSON.stringify(a)); } catch {} };
   if (window.__uoAuto) {
     const vOutra = String(window.__uoAuto.version || '0');
     if (cmpVer(vOutra, VERSAO) >= 0) { if (window.__uoAutoDupAviso !== VERSAO + '|' + vOutra) { window.__uoAutoDupAviso = VERSAO + '|' + vOutra; const m = `outra cópia do script já está ativa (v ${vOutra}): esta cópia (v ${VERSAO}) não inicia — remova a duplicada no Tampermonkey`; if (typeof window.__uoAuto._log === 'function') window.__uoAuto._log(m); else avisoDuplicada(m); } return; }
@@ -71,6 +76,11 @@
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
     reagenteMinimo: 500,    // v5.8.19: estoque mínimo de cada reagente usado
+    reagPiso: 200,          // v7.3: mago: reagente de magia abaixo disto dispara a reposição mesmo sem consumo medido (cai com o peso livre; 0 desliga)
+    virtudesPeriodoMin: 30, // v7.3: checagem periódica das virtudes (lê o painel; só compra a desligada)
+    webhookUrl: '',         // v7.3: aviso externo (desligado = ''); Discord: URL do webhook; Telegram: https://api.telegram.org/bot<token>/sendMessage; genérico: POST de texto
+    webhookTipo: 'discord', // v7.3: 'discord' | 'telegram' | 'generico'
+    webhookChatId: '',      // v7.3: só Telegram
     lootDesligar: ['Hunt food', 'Leather'], // v7.1: desliga 'Take <item>' no painel da caçada (mago também 'Bandages'); [] desliga o recurso
     reagenteGatilho: 50,    // v5.8.19: só vai à cidade por reagente abaixo disto (ou de 15 min de uso)
     xpMinimoHora: 15,       // v5.8.22: abaixo disto por 1 h na mesma caçada, troca (0 desliga)
@@ -265,15 +275,26 @@
   const LSD = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('uoAuto.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('uoAuto.' + k, JSON.stringify(v)); } catch {} } };
   const hoje = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const diaGet = (k = hoje()) => LSD.get('dia.' + k, null) || { dia: k, min: {}, chars: {}, eventos: [] };
-  const diaSet = d => { LSD.set('dia.' + d.dia, d); const ds = LSD.get('dias', []); if (!ds.includes(d.dia)) { ds.push(d.dia); while (ds.length > 14) localStorage.removeItem('uoAuto.dia.' + ds.shift()); LSD.set('dias', ds); } };
+  const DIAS_DIARIO = 30; // v7.3: 30 dias (eram 14)
+  const podarDiario = () => { try { const lim = (() => { const d = new Date(); d.setDate(d.getDate() - (DIAS_DIARIO - 1)); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+      for (const k of Object.keys(localStorage)) { const m = k.match(/^uoAuto\.dia\.(\d{4}-\d{2}-\d{2})$/); if (m && m[1] < lim) localStorage.removeItem(k); }
+      const ds = LSD.get('dias', []).filter(x => x >= lim && localStorage.getItem('uoAuto.dia.' + x) != null).sort(); LSD.set('dias', ds.slice(-DIAS_DIARIO)); } catch {} };
+  const diaSet = d => { LSD.set('dia.' + d.dia, d); const ds = LSD.get('dias', []); if (!ds.includes(d.dia)) { ds.push(d.dia); ds.sort(); while (ds.length > DIAS_DIARIO) localStorage.removeItem('uoAuto.dia.' + ds.shift()); LSD.set('dias', ds); podarDiario(); } };
+  const charDia = (d, n) => { const c = d.chars[n] ??= { min: 0, minManual: 0, ganho: 0, ganhoManual: 0, mortes: 0 }; c.alertas ??= 0; c.virtudes ??= 0; c.reposicoes ??= 0; return c; };
+  /* v7.3: contadores do diário por personagem (mortes, alertas, virtudes reativadas, reposições) */
+  const diaContar = (nome, campo, n = 1, extra) => { try { if (!nome) return; const d = diaGet(), c = charDia(d, nome); c[campo] = (c[campo] || 0) + n; if (extra) extra(d, c); diaSet(d); } catch {} };
   const EVENTOS = [[/MORTE \(log do jogo\)/, 'morte'], [/PERDA DE XP/, 'perda'], [/recarregando|ciclo travado/, 'recarga'], [/pausado pelo usuário/, 'pausa'], [/retomado pelo usuário/, 'retomada'], [/clicou em Entrar no boss|boss terminou|fora do boss|saindo da caça para entrar/, 'boss'], [/trocando para|entrou com|rotação|energia zerada/i, 'troca'], [/rendimento baixo|busca ampla|grupo parado|nenhum grupo público/, 'caçada'], [/pediu grupo de|abriu grupo público/, 'grupo'], [/conexão caiu|fila do servidor/, 'servidor'], [/virtudes pendentes|protegido de novo|sem ouro/, 'virtude'], [/reparou|reabastec/, 'loja'], [/config atualizada|ativo$/, 'script']];
   const diaEvento = m => { try { const e = EVENTOS.find(([re]) => re.test(m)); if (!e) return; const d = diaGet(); d.eventos.push(new Date().toLocaleTimeString('pt-BR').slice(0, 5) + ' ' + e[1] + ': ' + String(m).slice(0, 160)); if (d.eventos.length > 400) d.eventos.splice(0, d.eventos.length - 400);
-    const mm = m.match(/MORTE \(log do jogo\): (\S+) morreu/); if (mm) { const c = d.chars[mm[1]] ??= { min: 0, minManual: 0, ganho: 0, ganhoManual: 0, mortes: 0 }; c.mortes = (c.mortes || 0) + 1; }
+    const mm = m.match(/MORTE \(log do jogo\): (\S+) morreu/); if (mm) { const c = charDia(d, mm[1]); c.mortes = (c.mortes || 0) + 1; }
     diaSet(d); } catch {} };
+  /* v7.3: log maior (6000 linhas). Armazenamento cheio: corta o log pela metade e tenta de novo (até 3 vezes); se ainda falhar, poda o histórico e segue sem derrubar nada. */
+  const LOG_MAX = 6000;
+  const gravarLog = () => { for (let i = 0; i < 4; i++) { try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); return true; } catch { if (i === 2) podarArmazenamento(); logs.splice(0, Math.ceil(logs.length / 2)); } } return false; };
   const log = m => {
     const d = new Date(); const s = d.toLocaleDateString('pt-BR').slice(0, 5) + ' ' + d.toLocaleTimeString('pt-BR') + ' ' + m;
-    logs.push(s); while (logs.length > 1500) logs.shift(); diaEvento(m); // v5.9: 1500 linhas (eram 400: o loop de virtudes apagou a manhã)
-    try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); } catch { podarArmazenamento(); logs.splice(0, Math.max(0, logs.length - 400)); try { localStorage.setItem('uoAuto.log', JSON.stringify(logs)); } catch {} } // v5.9.5
+    logs.push(s); if (logs.length > LOG_MAX) logs.splice(0, logs.length - LOG_MAX); diaEvento(m); // v7.3: 6000 linhas (eram 1500)
+    gravarLog();
+    if (/ALERTA/.test(m)) { try { diaContar(nomePersonagem() || '-', 'alertas', 1, d => { (d.alertas ??= []).push(s.slice(6, 14) + ' ' + String(m).slice(0, 200)); if (d.alertas.length > 100) d.alertas.splice(0, d.alertas.length - 100); }); } catch {} try { avisarAlerta(m); } catch {} } // v7.3
     console.log('[uoAuto] ' + s); badge(m);
   };
 
@@ -363,8 +384,8 @@
   /* v5.9.5: gravação protegida. Com o armazenamento do navegador cheio (~5 MB, dividido com o jogo), cada gravação dava erro e derrubava o ciclo (virtudes, pausa, boss).
      Agora: poda o que é histórico (log, diários antigos, XP, mortes vistas) e tenta de novo; se ainda falhar, avisa no selo e segue sem derrubar nada. */
   function podarArmazenamento() { try {
-      const lg = JSON.parse(localStorage.getItem('uoAuto.log') || '[]'); if (lg.length > 400) localStorage.setItem('uoAuto.log', JSON.stringify(lg.slice(-400)));
-      const ds = JSON.parse(localStorage.getItem('uoAuto.dias') || '[]'); while (ds.length > 5) localStorage.removeItem('uoAuto.dia.' + ds.shift()); localStorage.setItem('uoAuto.dias', JSON.stringify(ds));
+      const lg = JSON.parse(localStorage.getItem('uoAuto.log') || '[]'); if (lg.length > 400) localStorage.setItem('uoAuto.log', JSON.stringify(lg.slice(-Math.max(400, Math.floor(lg.length / 2))))); // v7.3: corta pela metade (era: 400 linhas)
+      const ds = JSON.parse(localStorage.getItem('uoAuto.dias') || '[]'); while (ds.length > 10) localStorage.removeItem('uoAuto.dia.' + ds.shift()); localStorage.setItem('uoAuto.dias', JSON.stringify(ds));
       const xh = JSON.parse(localStorage.getItem('uoAuto.xp.hist') || '[]'); if (xh.length > 150) localStorage.setItem('uoAuto.xp.hist', JSON.stringify(xh.slice(-150)));
       for (const k of Object.keys(localStorage)) if (/^uoAuto\.(mortes\.sig|perdas|mortes\.hist)\./.test(k)) localStorage.removeItem(k);
     } catch {} }
@@ -389,6 +410,18 @@
   };
   const REAG = ['blackPearl', 'bloodMoss', 'garlic', 'ginseng', 'mandrakeRoot', 'nightshade', 'spidersSilk', 'sulfurousAsh', 'batWing', 'graveDust', 'daemonBlood', 'noxCrystal', 'pigIron'];
   const ehReag = k => REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|sulfurous/i.test(k);
+  /* v7.3 PISO DE REAGENTE (mago): independe da taxa medida. Cada reagente de magia abaixo de cfg.reagPiso (200) dispara a reposição; o piso cai na proporção do peso livre
+     (8 reagentes × piso × 0,1 de peso) e é zero com a mochila pesada (v7.1). Chaves do painel de suprimentos (data-suprimento) e nomes como o jogo escreve. */
+  const REAG_MAGO = [['blackPearl', 'Black pearl'], ['mandrakeRoot', 'Mandrake root'], ['sulfurousAsh', 'Sulfurous ash'], ['bloodMoss', 'Blood moss'], ['nightshade', 'Nightshade'], ['spidersSilk', "Spider's silk"], ['garlic', 'Garlic'], ['ginseng', 'Ginseng']];
+  const normReag = x => String(x || '').toLowerCase().replace(/[^a-z]/g, '').replace(/s/g, '');
+  const chaveReag = (sup, k, nomeJ) => { if (!sup) return null; if (sup[k]) return k; const nk = normReag(k), nn = normReag(nomeJ); return Object.keys(sup).find(x => { const n = normReag(x); return n === nk || n === nn || n === normReag(k.replace(/Root$/, '')); }) || null; };
+  const magoConfirmado = () => /mage|mago/i.test(classeAtual() || (LS.get('chars', []).find(c => c.nome === nomePersonagem()) || {}).classe || ''); // classe desconhecida não conta como mago aqui
+  const pisoReag = () => { if (!magoConfirmado()) return 0; const base = +(cfg.reagPiso ?? 200); if (!(base > 0) || pesadoAtivo(nomePersonagem())) return 0;
+    const pz = peso(); if (!pz || !(pz.max > 0)) return base; const livre = pz.max * (1 - (cfg.folgaPeso ?? 0.15)) - pz.atual;
+    return Math.max(0, Math.floor(base * Math.min(1, livre / (REAG_MAGO.length * base * 0.1)))); };
+  const reagAbaixoPiso = sup => { if (!sup) return []; const piso = pisoReag(); if (piso < 10) return [];
+    return REAG_MAGO.filter(([k]) => !jogoCuida(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5))
+      .map(([k, nome]) => { const ch = chaveReag(sup, k, nome); return { k: ch || k, nome, qtd: ch ? (sup[ch]?.qtd ?? 0) : 0, piso }; }).filter(x => x.qtd < piso); };
   const lojaDe = k => LOJA[k] || (REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|ash|wing|dust|blood|crystal|iron/i.test(k)
     ? ['reagents', k.toLowerCase().replace(/root$/, ''), 0.1, true] : null);
 
@@ -409,11 +442,18 @@
     const nome = nomePersonagem(); if (!nome || !sup) return;
     const h = LS.get('consumo.' + nome, { ult: null, taxa: {} });
     const agora = Date.now();
+    h.uso ??= {}; h.pico ??= {};
     if (h.ult && cacando()) {
       const dt = (agora - h.ult.t) / 36e5;
       if (dt > 0.05 && dt < 2) for (const [k, v] of Object.entries(sup)) {
-        const gasto = (h.ult.q[k] ?? v.qtd) - v.qtd;
-        if (gasto >= 0) h.taxa[k] = (h.taxa[k] ?? 0) * 0.7 + (gasto / dt) * 0.3; // média móvel
+        const antes = h.ult.q[k] ?? v.qtd, gasto = antes - v.qtd;
+        /* v7.3: com o estoque zerado não há o que gastar: não mede (o MagoMerDin ficou com Black pearl 0, a taxa caiu a ~0 e o reabastecimento nunca disparou).
+           Só mede tempo caçando (h.ult é zerado fora da caçada) e, com uso nas últimas 48 h, a taxa não cai abaixo de 1/4 do pico recente. */
+        if (gasto < 0 || antes <= 0) continue;
+        const nova = (h.taxa[k] ?? 0) * 0.7 + (gasto / dt) * 0.3; // média móvel
+        if (gasto > 0) { const recente = agora - (h.uso[k] || 0) < 48 * 36e5; h.pico[k] = Math.max(gasto / dt, recente ? (h.pico[k] || 0) * 0.98 : 0); h.uso[k] = agora; }
+        const piso = agora - (h.uso[k] || 0) < 48 * 36e5 ? (h.pico[k] || 0) * 0.25 : 0;
+        h.taxa[k] = Math.max(nova, piso);
       }
     }
     if (!h.ult || agora - h.ult.t > 3 * 60e3 || !cacando()) h.ult = { t: agora, q: Object.fromEntries(Object.entries(sup).map(([k, v]) => [k, v.qtd])) };
@@ -520,6 +560,7 @@
     const l = usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
       let alvo = Math.max(30, Math.ceil(t * (cfg.horasEstoque ?? 4))); if (ehReag(k)) alvo = Math.max(alvo, cfg.reagenteMinimo ?? 500);
       return { k, npc, id, pesoUn, qtd: alvo - atual, essencial, atual }; }).filter(x => x.qtd > 0);
+    for (const x of reagAbaixoPiso(sup)) { if (l.some(y => y.k === x.k) || usados.some(([k]) => k === x.k)) continue; const [npc, id, pesoUn, essencial] = lojaDe(x.k); l.push({ k: x.k, npc, id, pesoUn, qtd: x.piso - x.qtd, essencial, atual: x.qtd, piso: true }); } // v7.3: piso de reagente do mago (sem taxa medida)
     const pesoTotal = l.reduce((a, x) => a + x.qtd * x.pesoUn, 0);
     if (pesoTotal > livre) { const f = livre / pesoTotal; l.forEach(x => { x.qtd = Math.floor(x.qtd * f); }); if (Date.now() - LS.get('t.logPeso', 0) > 30 * 60e3) { LS.set('t.logPeso', Date.now()); log(`reabastecer: compra reduzida a ${Math.round(f * 100)}% pelo peso (livre ${Math.round(livre)} de ${pz.max})`); } }
     return l.filter(x => x.qtd >= 10);
@@ -531,6 +572,9 @@
   const precisaRepor = (sup, soEssencial) => {
     if (sup && !usaBandagem()) { sup = { ...sup }; delete sup.bandage; } // v5.9.24: mago não usa bandagem (Stornhad saiu da caçada e comprou 91)
     const tx = taxasArma();
+    { const ab = reagAbaixoPiso(sup), pg = LS.get('pisoGat.' + nomePersonagem(), {}), agora = Date.now(); // v7.3: piso de reagente do mago; o mesmo item não puxa de novo por 30 min (compra que falhou não vira loop)
+      const novos = Date.now() - LS.get('t.reab', 0) < 20 * 60e3 ? [] : ab.filter(x => !(pg[x.k] > agora - 30 * 60e3));
+      if (novos.length) { ultGatilho = `piso de reagente: ${novos.map(x => `${x.nome} ${x.qtd} < ${x.piso}`).join(', ')}`; for (const x of novos) pg[x.k] = agora; LS.set('pisoGat.' + nomePersonagem(), pg); return true; } }
     { const m = municaoDaArma(); if (m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30) { ultGatilho = `${m} ${sup[m]?.qtd ?? 0} (menos de 30, munição da arma)`; return true; } } // v5.9.18: sem munição da arma na mão = volta para comprar
     return Object.entries(sup || {}).some(([k, v]) => { const r = (() => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
       if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
@@ -538,6 +582,7 @@
       return (v.pouco && v.qtd < Math.max(30, t)) || v.qtd < t * 0.5; })(); if (r) ultGatilho = `${k} ${v.qtd} (consumo ${Math.round(tx[k] || 0)}/h${v.pouco ? ', aviso do jogo' : ''})`; return r; });
   };
 
+  const motivoReab = pre => /^piso de reagente/.test(ultGatilho) ? ultGatilho : pre + ultGatilho; // v7.3: 'reabastecendo (piso de reagente: Black pearl 0 < 200)'
   const comprar = async (npc, id, qtd) => {
     const abrirNpcs = async () => { if (q('[data-npc]')) return; const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); };
     await abrirNpcs();
@@ -664,7 +709,7 @@
       const estavaEmGrupo = emGrupo();
       if (Date.now() - LS.get('t.falhaLoja', 0) < 10 * 60e3) return false; // falhou há pouco: espera
       await sairDaCacaEsperar();
-      log(`reabastecendo (${motivo})`); LS.set('t.reab', Date.now());
+      log(`reabastecendo (${motivo})`); LS.set('t.reab', Date.now()); diaContar(nomePersonagem(), 'reposicoes'); // v7.3: diário
       let falhou = false;
       for (const it of lista) { const r = await comprar(it.npc, it.id, it.qtd); if (r === 'sem-ouro') break; if (r === false) falhou = true; }
       if (falhou) LS.set('t.falhaLoja', Date.now());
@@ -987,7 +1032,8 @@
     for (const mm of mortes) { if (!mm.acab) continue; const tm = hmParaTs(mm.hm); if (Date.now() - tm > 24 * 36e5) continue;
       const dono = donoDaMorte(tm) || nome; const p = pendVirt(dono);
       const falt = mm.acab.filter(v => VIRT_MORTE.includes(v) && LS.get('virtMorte.' + v + '.' + dono, 0) < tm && !(p && p.lista.includes(v)));
-      if (falt.length) marcarPendentes(falt, tm, `log do jogo: virtudes acabaram às ${mm.hm}`, dono); }
+      const outras = mm.acab.filter(v => !VIRT_MORTE.includes(v) && virtudesOrdenadas().some(x => x.toLowerCase() === String(v).toLowerCase())) .filter(() => LS.get('virtTodas.' + dono, 0) < tm && !(p && p.todas)); // v7.3: Honesty/Justice na linha do jogo
+      if (falt.length || outras.length) marcarPendentes([...falt, ...outras], tm, `log do jogo: virtudes acabaram às ${mm.hm}`, dono); }
     const vistas = LS.get('mortes.sig.' + nome, null); const agora = Date.now(), cont = {};
     const kLido = 'mortes.lido.' + nome, ultLido = LS.get(kLido, 0); LS.set(kLido, agora); // v5.8.11: quando o script leu o log deste personagem pela última vez
     for (const mo of mortes) { cont[mo.hm + '|' + mo.monstro] = (cont[mo.hm + '|' + mo.monstro] || 0) + 1; mo.sig = mo.hm + '|' + mo.monstro + '|' + cont[mo.hm + '|' + mo.monstro]; }
@@ -1039,7 +1085,11 @@
   const VIRT_MORTE = ['Compassion', 'Spirituality'];
   const ESPERAS_VIRT = [1, 2, 3, 8]; // minutos depois da morte; depois disso, a cada 10
   const pendVirt = (nome = nomePersonagem()) => LS.get('virtPend.' + nome, null);
-  const semProtecao = (nome = nomePersonagem()) => { const p = pendVirt(nome); return !!(p && p.lista && p.lista.length); };
+  const semProtecao = (nome = nomePersonagem()) => { const p = pendVirt(nome); return !!(p && p.lista && p.lista.length); }; // v7.3: só Compassion/Spirituality seguram a caçada (Honesty/Justice pendentes não)
+  /* v7.3: ordem de prioridade das virtudes (Compassion, Spirituality, Honesty, Justice; outras de cfg.virtudesNomes depois, na ordem da config) */
+  const ORDEM_VIRT = ['Compassion', 'Spirituality', 'Honesty', 'Justice'];
+  const virtudesOrdenadas = () => { const l = [...new Set((Array.isArray(cfg.virtudesNomes) && cfg.virtudesNomes.length ? cfg.virtudesNomes : ORDEM_VIRT).map(String))];
+    const r = v => { const i = ORDEM_VIRT.findIndex(x => x.toLowerCase() === v.toLowerCase()); return i < 0 ? 99 : i; }; return l.map((v, i) => [v, i]).sort((a, b) => r(a[0]) - r(b[0]) || a[1] - b[1]).map(x => x[0]); };
   /* v5.8.21: o log do jogo é da CONTA, não do personagem. Guardo quando cada personagem entrou para saber de quem é cada morte (antes a morte da Elentari às 19:41 foi lida pelo Hasheed às 19:42 e atribuída a ele). */
   const registrarSessao = nome => { if (!nome) return; const ss = LS.get('sessoes', []); if (ss.length && ss[ss.length - 1].n === nome) return; ss.push({ n: nome, t: Date.now() }); LS.set('sessoes', ss.filter(x => Date.now() - x.t < 48 * 36e5).slice(-40)); };
   const donoDaMorte = tm => { const ss = LS.get('sessoes', []); let dono = null; for (const x of ss) if (x.t <= tm + 30e3) dono = x.n; return dono; };
@@ -1048,16 +1098,19 @@
     if (!nome) return;
     const p = pendVirt(nome) || { lista: [], desde: tMorte, tent: 0 };
     for (const v of lista) if (VIRT_MORTE.includes(v) && !p.lista.includes(v)) p.lista.push(v);
+    if (lista.length) p.todas = true; // v7.3: a próxima tentativa confere TODAS as virtudes da config (Honesty/Justice só eram vistas na checagem periódica)
     p.lista.sort((a, b) => VIRT_MORTE.indexOf(a) - VIRT_MORTE.indexOf(b)); // Compassion primeiro
     if (tMorte > (p.desde || 0) + 60e3 || !p.tent) { p.desde = Math.max(tMorte, p.desde || 0); p.tent = 0; }
     p.prox = p.desde + ESPERAS_VIRT[0] * 60e3; LS.set('virtPend.' + nome, p);
-    log(`virtudes pendentes de ${nome} (${origem}): ${p.lista.join(', ')}; 1ª tentativa em 1 min; caça conservadora até confirmar`);
+    log(`virtudes pendentes de ${nome} (${origem}): ${p.lista.join(', ') || 'conferir todas'}; 1ª tentativa em 1 min${p.lista.length ? '; caça conservadora até confirmar' : ''}`);
   };
+  /* v7.3: modo = false (checagem completa), true (só as pendentes de morte), 'pos-morte' ou 'periodica' (todas, na ordem; compra só as desligadas) */
   const manterVirtudes = async (soPendentes = false) => {
-    const res = { ok: [], falha: {}, semOuro: 0 };
+    const res = { ok: [], falha: {}, semOuro: 0, desligadas: [], lidas: false };
     try {
       const pn = nomePersonagem(), pend = pendVirt(pn)?.lista || [];
-      const alvo = soPendentes ? pend.slice() : (cfg.virtudesNomes || ['Compassion', 'Spirituality', 'Honesty', 'Justice']), tetoOuro = cfg.virtudesOuroMax || 60000;
+      const motivo = soPendentes === 'pos-morte' ? 'pós-morte' : soPendentes === 'periodica' ? 'periódica' : null, soInativas = !!motivo;
+      const alvo = soPendentes === true ? pend.slice() : virtudesOrdenadas(), tetoOuro = cfg.virtudesOuroMax || 60000;
       if (!alvo.length) return res;
       if (!q('[data-virtude]')) { qa('button.chrome-familia').find(b => /^Character/i.test(b.innerText.trim()))?.click(); await sleep(500); qa('button.chrome-icon').find(b => /Virtues|Virtudes/i.test(b.innerText))?.click(); await sleep(1000); }
       const w = qa('.gump-frame').find(f => /VIRTUES|VIRTUDES/i.test(f.innerText)); if (!w) { alvo.forEach(a => { res.falha[a] = 'painel não abriu'; }); return res; }
@@ -1065,6 +1118,7 @@
       for (let i = 0; i < 8 && !w.querySelector('[data-virtude]'); i++) await sleep(500); // v5.9.18: o painel às vezes monta depois de 1 s ('não achei no painel' na 2ª morte da Elentari)
       const slots = {}; const lidos = [];
       for (const slot of w.querySelectorAll('[data-virtude]')) { const r = await lerSlot(slot); slots[String(r.nome).toLowerCase()] = slot; const dv = slot.getAttribute('data-virtude'); if (dv) slots[dv.toLowerCase()] ??= slot; lidos.push(r.nome); }
+      res.lidas = lidos.length > 0;
       for (const nomeAlvo of alvo) { // na ordem de prioridade (Compassion primeiro)
         const slot = slots[nomeAlvo.toLowerCase()]; if (!slot) { res.falha[nomeAlvo] = 'não achei no painel'; continue; }
         const { txt, ativa } = await lerSlot(slot);
@@ -1072,7 +1126,8 @@
         if (ativa && mt) { const g = u => +((mt[1].match(new RegExp('(\\d+)\\s*' + u + '(?![a-z])', 'i')) || [])[1] || 0); restMin = g('d') * 1440 + g('h') * 60 + g('min') + g('m'); }
         else if (ativa) restMin = 9999; // ativa sem contagem ("até morrer")
         const deMorte = VIRT_MORTE.includes(nomeAlvo);
-        if (ativa && (restMin > 35 || deMorte)) { if (pend.includes(nomeAlvo)) { res.ok.push(nomeAlvo); log(`virtude ${nomeAlvo}: já está ativa`); } if (deMorte && pend.includes(nomeAlvo)) LS.set('virtMorte.' + nomeAlvo + '.' + pn, Date.now()); continue; } // v5.8.22: grava a hora também quando já estava ativa (sem isso a linha antiga do log a marcava pendente de novo a cada minuto) // a tentativa é 1 min+ depois da morte: o painel já atualizou
+        if (!ativa) res.desligadas.push(nomeAlvo);
+        if (ativa && (restMin > 35 || deMorte || soInativas)) { if (pend.includes(nomeAlvo)) { res.ok.push(nomeAlvo); log(`virtude ${nomeAlvo}: já está ativa`); } if (deMorte && pend.includes(nomeAlvo)) LS.set('virtMorte.' + nomeAlvo + '.' + pn, Date.now()); continue; } // v5.8.22: grava a hora também quando já estava ativa (sem isso a linha antiga do log a marcava pendente de novo a cada minuto) // a tentativa é 1 min+ depois da morte: o painel já atualizou
         const custo = parseInt(((txt.match(/([\d.,]+)\s*gold/i) || [])[1] || '0').replace(/[.,]/g, ''), 10);
         const og = ouroAtual(), reserva = deMorte ? (cfg.ouroMinimo ?? 5000) : (cfg.reservaOuro ?? 30000);
         if (og != null && og - custo < reserva) { res.falha[nomeAlvo] = `sem ouro (${og} de ${custo + reserva})`; if (deMorte) res.semOuro = res.semOuro || custo + reserva; continue; }
@@ -1081,30 +1136,41 @@
         if (!b || b.disabled) { res.falha[nomeAlvo] = 'botão indisponível'; continue; }
         b.click(); await sleep(1200);
         const conf = await lerSlot(slot); // confirma relendo o painel
-        if (conf.ativa) { res.ok.push(nomeAlvo); log(`virtude ${nomeAlvo} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (deMorte) LS.set('virtMorte.' + nomeAlvo + '.' + pn, Date.now()); }
+        if (conf.ativa) { res.ok.push(nomeAlvo); log(`virtude ${nomeAlvo} ${ativa ? 'renovada' : 'ativada'} (${custo} gp)`); if (deMorte) LS.set('virtMorte.' + nomeAlvo + '.' + pn, Date.now()); diaContar(pn, 'virtudes'); }
         else res.falha[nomeAlvo] = 'cliquei mas o painel não confirmou';
       }
-      if (!soPendentes && !alvo.every(a => lidos.some(l => String(l).toLowerCase() === a.toLowerCase())) && Date.now() - LS.get('t.virtLidas', 0) > 6 * 36e5) { LS.set('t.virtLidas', Date.now()); log(`virtudes no painel: ${lidos.join(', ')}`); }
+      if (soPendentes !== true && !alvo.every(a => lidos.some(l => String(l).toLowerCase() === a.toLowerCase())) && Date.now() - LS.get('t.virtLidas', 0) > 6 * 36e5) { LS.set('t.virtLidas', Date.now()); log(`virtudes no painel: ${lidos.join(', ')}`); }
+      if (motivo && res.desligadas.length) log(`virtudes: ${res.desligadas.join(', ')} ${res.desligadas.length > 1 ? 'estavam desligadas' : 'estava desligada'} (motivo: ${motivo})`); // v7.3
+      if (motivo === 'periódica') { const fl = Object.entries(res.falha); if (fl.length && Date.now() - LS.get('t.logVirtFalha.' + pn, 0) > 60 * 60e3) { LS.set('t.logVirtFalha.' + pn, Date.now()); log(`virtudes (periódica): ${fl.map(([k, v]) => `${k} falhou (${v})`).join(', ')}`); } } // v7.3: antes a falha da checagem periódica (ex.: sem ouro acima da reserva) não aparecia no log
       w.querySelector('.gump-frame-close')?.click();
     } catch (e) { if (e && e.message === 'pausado') throw e; log('virtudes falhou: ' + e.message); }
     return res;
   };
   // rodada de pendências: chamada pelo tick
   const cuidarVirtPendentes = async () => {
-    const nome = nomePersonagem(), p = pendVirt(nome); if (!p || !p.lista?.length) return false;
+    const nome = nomePersonagem(), p = pendVirt(nome); if (!p || !(p.lista?.length || p.todas)) return false;
+    p.lista ??= [];
     const agora = Date.now(), ouroOk = p.semOuro && (ouroAtual() ?? 0) >= p.semOuro;
     if (agora < (p.prox || 0) && !ouroOk) return false;
     p.tent = (p.tent || 0) + 1;
-    const r = await manterVirtudes(true);
+    const r = await manterVirtudes(p.todas ? 'pos-morte' : true); // v7.3: depois da morte confere todas (Compassion, Spirituality, Honesty, Justice), comprando só as desligadas
+    if (p.todas && r.lidas) { p.todas = false; LS.set('t.virtudes.' + nome, Date.now()); LS.set('virtTodas.' + nome, Date.now()); } // painel lido: as outras ficam com a checagem periódica
     p.lista = p.lista.filter(v => !r.ok.includes(v));
     p.semOuro = r.semOuro || 0;
     const espera = p.tent < ESPERAS_VIRT.length ? (p.desde + ESPERAS_VIRT[p.tent] * 60e3) : agora + 10 * 60e3;
     p.prox = Math.max(espera, agora + 30e3);
     LS.set('virtPend.' + nome, p);
     const falhas = Object.entries(r.falha).map(([k, v]) => `${k} falhou (${v})`);
-    log(`virtudes pós-morte (tentativa ${p.tent}): ${[...r.ok.map(v => v + ' ok'), ...falhas].join(', ') || 'nada a fazer'}${p.lista.length ? `; próxima em ${Math.round((p.prox - agora) / 60e3)} min${p.semOuro ? ` ou quando o ouro chegar a ${p.semOuro}` : ''}` : '; protegido de novo'}`);
+    log(`virtudes pós-morte (tentativa ${p.tent}): ${[...r.ok.map(v => v + ' ok'), ...falhas].join(', ') || 'nada a fazer'}${p.lista.length || p.todas ? `; próxima em ${Math.round((p.prox - agora) / 60e3)} min${p.semOuro ? ` ou quando o ouro chegar a ${p.semOuro}` : ''}` : '; protegido de novo'}`);
     if (p.lista.length && p.tent === 3) log(`ALERTA: ${nome} sem ${p.lista.join(' e ')} depois de 3 tentativas: caçando em modo conservador`);
     return true;
+  };
+  const cuidarVirtudes = async nome => {
+    if (await cuidarVirtPendentes()) return 'pendentes';
+    if (Date.now() - LS.get('t.virtudes.' + nome, 0) <= (cfg.virtudesPeriodoMin ?? 30) * 60e3) return null;
+    LS.set('t.virtudes.' + nome, Date.now());
+    const r = await manterVirtudes('periodica'); if (r.lidas) LS.set('virtTodas.' + nome, Date.now());
+    return 'periodica';
   };
   /* v6.9: peça fora do corpo e dentro da mochila (Elentari e MagoMerDin ficaram ~2 h parados em 12/12 com tudo na mochila). Ao confirmar a falta, o script vê quais peças da última lista boa estão na mochila e usa o menu da peça (botão 'Equip'). Desliga com cfg.vestirDaMochila=false. */
   const normNome = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1491,7 +1557,37 @@
     if (alvo.rec != null && nivel && alvo.rec < nivel - 30 && hs.length >= 2 && hs.slice(-2).every(h => ph(h) < 1)) return `rec ${alvo.rec} muito abaixo do nível ${nivel} e as 2 últimas abaixo de 1%/h`;
     return null;
   };
+  /* v7.3 DISJUNTOR DE GRUPO PRÓPRIO PARADO (MagoMerDin, 12 ciclos de 'abriu grupo público: lizardman / facil' → 5 min → 'grupo parado', sem XP).
+     1ª falha: registra o começo do texto da janela da caçada (diagnóstico). 3 seguidas do mesmo personagem: ALERTA, família evitada 1 h (famFraca), passa a vez
+     e, por 30 min, esse personagem só procura grupos de outros (não abre o próprio). O contador zera com uma caçada que ganhe XP ou em grupo que dure 10+ min. */
+  const semTag = x => String(x || '').replace(/^\[[^\]]*\]\s*/, '').replace(/★/g, '').trim();
+  const grupoProprioParado = ld => { const nm = nomePersonagem(); if (!nm) return false; if (ld && semTag(ld) === nm) return true; if (cardsGrupo().length) return false;
+    const ab = LS.get('proprioAberto.' + nm, 0); return Date.now() - ab < 30 * 60e3 && ab > (LS.get('ultimoGrupo', {}).t || 0); }; // janela do grupo fechada: o último passo do script foi abrir o próprio
+  const textoJanelaCaca = () => { try { const j = q('.hunt-gump') || q('[data-hunt-abas]')?.closest('.gump-frame') || q('[data-hunt-abas]') || q('.hunt-stop')?.closest('.gump-frame');
+    return (j ? (j.innerText || j.textContent || '') : '').replace(/\s+/g, ' ').trim().slice(0, 300) || '(janela da caçada fechada)'; } catch { return '(erro ao ler a janela)'; } };
+  const semProprio = (nome = nomePersonagem()) => LS.get('semProprio.' + nome, 0) > Date.now();
+  /* caçada de 10+ min que ganhou XP ou com 2+ no grupo: zera o contador do disjuntor */
+  const checarCacaBoa = nome => { if (!sessXP || sessXP.nome !== nome || !cacando() || Date.now() - sessXP.inicio < 10 * 60e3) return false; const pr = progresso();
+    const xp = pr != null && pr > sessXP.p0 + 1e-6, grp = tamanhoGrupo() >= 2; if (!xp && !grp) return false; zerarParadoProprio(nome, xp ? 'caçada com XP' : 'caçada em grupo por 10+ min'); return true; };
+  const zerarParadoProprio = (nome, motivo) => { const c = LS.get('paradoProprio.' + nome, null); if (c && c.n) { LS.set('paradoProprio.' + nome, { n: 0, t: Date.now() }); log(`disjuntor de grupo próprio de ${nome} zerado (${motivo})`); } };
+  const disjuntorProprio = async diag => {
+    const nome = nomePersonagem(); if (!nome) return;
+    const c = LS.get('paradoProprio.' + nome, { n: 0, t: 0 }); if (Date.now() - (c.t || 0) > 6 * 36e5) c.n = 0;
+    c.n = (c.n || 0) + 1; c.t = Date.now(); LS.set('paradoProprio.' + nome, c);
+    const fam = LS.get('cacaDoScript', {}).nome === nome ? LS.get('cacaDoScript', {}).fam : null;
+    if (c.n === 1) log(`diagnóstico: grupo próprio de ${nome}${fam ? ` (${fam})` : ''} parado; janela da caçada: "${diag}"`);
+    if (c.n < 3) return;
+    LS.set('paradoProprio.' + nome, { n: 0, t: Date.now() });
+    if (fam) { const ff = LS.get('famFraca.' + nome, {}); ff[fam] = Date.now(); LS.set('famFraca.' + nome, ff); }
+    LS.set('semProprio.' + nome, Date.now() + 30 * 60e3);
+    log(`ALERTA: ${nome}: 3 grupos próprios parados seguidos${fam ? ` (${fam})` : ''}, sem XP: evito ${fam || 'a caçada'} por 1 h, só entro em grupo de outros por 30 min e passo a vez; janela da caçada: "${diag}"`);
+    const chars = LS.get('chars', []), zs = LS.get('zerados', {});
+    const livre = x => x.nome !== nome && !foraRotacao(x) && !(zs[x.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !pesadoAtivo(x.nome) && !(LS.get('semEquip.' + x.nome, 0) > Date.now() - 2 * 36e5) && !(LS.get('parado.' + x.nome, 0) > Date.now() - 3 * 36e5);
+    if (cfg.trocarPersonagem !== false && chars.length > 1 && chars.some(livre) && !janelaBoss() && !grupoDoUsuario() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
+      LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); try { if (cacando()) await sairDaCacaEsperar(); } catch (e) { if (estaPausado() || encerrado) throw e; } await sairDoPersonagem(); }
+  };
   const abrirGrupoProprio = async (nivel) => {
+    if (semProprio()) { if (Date.now() - LS.get('t.logSemProprio', 0) > 10 * 60e3) { LS.set('t.logSemProprio', Date.now()); log(`${nomePersonagem()}: grupo próprio suspenso (disjuntor, até ${new Date(LS.get('semProprio.' + nomePersonagem(), 0)).toLocaleTimeString('pt-BR').slice(0, 5)}): só grupos de outros`); } return false; } // v7.3
     if (!melhorCaca(nivel)) { if (Date.now() - LS.get('t.logSemCaca', 0) > 10 * 60e3) { LS.set('t.logSemCaca', Date.now()); log(`sem caçada própria adequada${bestiarioPronto() ? '' : ' (bestiário vazio: tento ler de novo em 5 min)'}`); } return false; }
     if (!(await abrirCaca())) { log('não consegui abrir a janela de caça'); return false; }
     q('.hunt-aba[data-hunt-aba=mobs]')?.click(); await sleep(500);
@@ -1526,7 +1622,7 @@
     }
     const start = q('.hunt-start'); if (start) { start.click(); await sleep(1500); }
     try { await ajustarLoot(true); } catch (e) { if (estaPausado() || encerrado) throw e; } // v7.1: a janela da caçada já está aberta: aplica o filtro de loot na caçada nova
-    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() });
+    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() }); LS.set('proprioAberto.' + nomePersonagem(), Date.now()); // v7.3
     LS.set('t.trocarParaGrupo', Date.now()); // v5.9.18: o relógio dos 15 min começa ao abrir (saía 3 s depois de abrir a caçada da missão)
     log(`abriu grupo público: ${alvo.card} / ${alvo.dif}${alvo.missao ? ' [missão da guilda]' : ''} (rec ${alvo.rec}${alvo.recJogo != null ? `, jogo ${alvo.recJogo}` : ''}, você ${nivel})${faixa && (faixa.min || faixa.max) ? ` faixa ${faixa.min || '-'}–${faixa.max || '-'}` : ''}`);
     return true;
@@ -1579,7 +1675,11 @@
         } else cidadeDesde = null; }
       ociosoDesde ??= Date.now();
       { const limMin = grupoDoUsuario() ? (cfg.esperaGrupoUsuarioMin ?? 15) : 5; // v5.9.20: grupo escolhido por você espera mais (o líder pode estar reabastecendo)
-        if (Date.now() - ociosoDesde > limMin * 60e3) { const ugrL = liderAtual() || LS.get('ultimoGrupo', {}).lider; /* v5.9.20: era o último grupo pedido pelo script (ignorou o Vert estando no grupo do ast) */ if (ugrL && !ehMeu(ugrL)) { const lr = LS.get('liderRuim', {}); lr[ugrL] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`grupo parado há ${limMin} min, saindo${ugrL ? ' (' + ugrL + ' ignorado por 1 h)' : ''}`); ociosoDesde = null; await sleep(1000); } }
+        if (Date.now() - ociosoDesde > limMin * 60e3) { const ugrL = liderAtual() || LS.get('ultimoGrupo', {}).lider; /* v5.9.20: era o último grupo pedido pelo script (ignorou o Vert estando no grupo do ast) */
+          const proprio = grupoProprioParado(ugrL); // v7.3: o grupo é deste personagem (a janela mostra '[SA2] MagoMerDin')
+          const diag = proprio ? textoJanelaCaca() : ''; // lido antes de sair do grupo
+          if (ugrL && !ehMeu(ugrL) && !proprio) { const lr = LS.get('liderRuim', {}); lr[ugrL] = Date.now(); LS.set('liderRuim', lr); } q('.party-sair')?.click(); log(`grupo parado há ${limMin} min, saindo${ugrL && !proprio ? ' (' + ugrL + ' ignorado por 1 h)' : proprio ? ' (grupo próprio)' : ''}`); ociosoDesde = null; await sleep(1000);
+          if (proprio) await disjuntorProprio(diag); } }
       return;
     }
     cidadeDesde = null; // fora de grupo: zera o relógio do líder na cidade
@@ -1772,6 +1872,7 @@
       if (nome && (LS.get('energiaLog', {}).n !== nome || Date.now() - LS.get('energiaLog', {}).t > 60 * 60e3) && energiaMin() != null) { LS.set('energiaLog', { n: nome, t: Date.now() }); log(`energia de ${nome}: ${Math.floor(energiaMin() / 60)}h${String(energiaMin() % 60).padStart(2, '0')}`); } // v5.9.18: para medir gasto e recarga
       { const nvAtual = nivelPersonagem(); if (nome && nvAtual) { const cs = LS.get('chars', []), c = cs.find(x => x.nome === nome); if (c && c.nivel !== nvAtual) { c.nivel = nvAtual; LS.set('chars', cs); } } } // v5.8: o ranking do boss usa o nível de agora, não o da última tela de personagens
       try { registrarXP(); const falta = autochecar(); if (falta) badge(`⚠ jogo mudou? faltando: ${falta.join(', ')}`); } catch (e) { /* medição nunca derruba o loop */ }
+      try { if (nome) checarCacaBoa(nome); } catch { /* v7.3 */ }
       ultimoProgresso = cacando() || noBoss || comprando ? Date.now() : ultimoProgresso;
       { const fl = !cacando() && emFila(); if (fl) { ultimoProgresso = Date.now(); ociosoDesde = null; if (Date.now() - LS.get('t.logFila', 0) > 10 * 60e3) { LS.set('t.logFila', Date.now()); log(`fila do servidor (${fl}): esperando, sem recarregar nem trocar`); } badge('⏳ fila do servidor: ' + fl); return; } } // v5.8.22
       // cautela de morte volta ao normal aos poucos (-5 a cada 6 h sem morrer)
@@ -1815,6 +1916,9 @@
           LS.set('prog.' + nome, { v: pr, t: Date.now() });
         }
         if (nome && LS.get('parado.' + nome, 0) > Date.now() - 3 * 36e5) { if (cacando()) await sairDaCacaEsperar(); return; } }
+      /* v5.8.20 virtudes; v7.3: roda antes das rotinas que encerram o ciclo (mochila pesada, equipamento, reparo), senão a checagem periódica podia passar horas sem rodar.
+         Pendência de morte primeiro (confere todas); senão a checagem periódica a cada cfg.virtudesPeriodoMin (30) min por personagem: lê o painel e só compra a que estiver desligada. */
+      if (cfg.manterVirtudes !== false && nome && !noBoss) await cuidarVirtudes(nome);
       if (nome && !noBoss && await tratarPesado(nome)) return; // v7.1: mochila pesada: não caça, passa a vez
       if (nome && !noBoss) { try { await ajustarLoot(); } catch (e) { if (estaPausado() || encerrado) throw e; } } // v7.1: filtro de loot (só com o painel da caçada aberto)
       /* v5.7 EQUIPAMENTO: a cada 30 min, no login e logo depois de morrer. Sem arma/cajado/peito não caça; passa a vez. Leitura que falha não bloqueia. */
@@ -1832,7 +1936,6 @@
       if (nome && LS.get('semEquip.' + nome, 0) > Date.now() - 2 * 36e5 && cfg.checarEquipamento !== false) { if (cacando()) await sairDaCacaEsperar(); return; }
       /* v5.7 reparo agendado a cada 3 h (a conta VIP não passa pelo reabastecimento): sai da caça só se houver peça gasta */
       if (cfg.reparar && nome && !janelaBoss() && Date.now() - LS.get('t.reparoAgendado.' + nome, 0) > 60 * 60e3) { LS.set('t.reparoAgendado.' + nome, Date.now()); const it = await lerEquipamento(); if (it && (it.some(i => i.dur != null && i.durMax && i.dur / i.durMax <= (cfg.reparoMin ?? 0.15)) || (() => { const ps = it.filter(i => i.dur != null && i.durMax).map(i => i.dur / i.durMax); return ps.length && ps.reduce((a, r) => a + r, 0) / ps.length <= (cfg.reparoMedia ?? 0.35); })())) { log('reparo agendado: peças gastas (média 35% ou alguma 15%)'); await sairDaCacaEsperar(); await repararTudo(true); return; } }
-      if (cfg.manterVirtudes !== false && nome && !noBoss) { if (!(await cuidarVirtPendentes()) && Date.now() - LS.get('t.virtudes.' + nome, 0) > 15 * 60e3) { LS.set('t.virtudes.' + nome, Date.now()); await manterVirtudes(); } } // v5.8.20
       /* v5.7 PAUSA após morte: fora da caça e do grupo por pausaMorteMin */
       if (nome && LS.get('pausa.' + nome, 0) > Date.now() && (grupoDoUsuario() || (emGrupo() && cacando() && grupoConfiavel()))) { LS.set('pausa.' + nome, 0); log('pausa pós-morte dispensada: grupo bom/escolhido, sigo caçando (virtudes seguem sendo reativadas)'); } // v5.9.3
       if (nome && LS.get('pausa.' + nome, 0) > Date.now()) { if (cacando()) await sairDaCacaEsperar(); if (emGrupo() && (LS.get('pausaSair.' + nome, true) || !grupoConfiavel())) await sairDoGrupo(); badge(`pausa após morte: volta em ${Math.ceil((LS.get('pausa.' + nome, 0) - Date.now()) / 60e3)} min`); return; }
@@ -1993,8 +2096,8 @@
         ultimoSup = Date.now();
         const sup = await lerSuprimentos(); registrarConsumo(sup);
         // essencial acabando no meio da caça -> sai e compra; o resto espera estar fora do grupo
-        if (precisaRepor(sup, true) && await reabastecer('item essencial acabando: ' + ultGatilho)) return;
-        if (!emGrupo() && !cacando() && precisaRepor(sup, false) && await reabastecer('fora do grupo: ' + ultGatilho)) return;
+        if (precisaRepor(sup, true) && await reabastecer(motivoReab('item essencial acabando: '))) return;
+        if (!emGrupo() && !cacando() && precisaRepor(sup, false) && await reabastecer(motivoReab('fora do grupo: '))) return;
       }
       // só segura a troca enquanto o boss está para nascer ou vivo; depois que ele morre, troca na hora
       // nos minutos antes do boss, o personagem do Gauntlet espera aqui mesmo sem energia (não volta para o outro)
@@ -2063,8 +2166,57 @@
     if (nome) { const c = d.chars[nome] ??= { min: 0, minManual: 0, ganho: 0, ganhoManual: 0, mortes: 0 }; const p = progresso();
       if (caca) c[man ? 'minManual' : 'min'] = +((c[man ? 'minManual' : 'min'] || 0) + dm).toFixed(2);
       if (p != null) { if (progAnt && progAnt.nome === nome) { const dx = (p - progAnt.p) * 100; if (dx > -100 && dx < 100) { c[man ? 'ganhoManual' : 'ganho'] = +((c[man ? 'ganhoManual' : 'ganho'] || 0) + dx).toFixed(2); c.ganhoBase = +((c.ganhoBase || 0) + dx / (1 + bonusXP())).toFixed(2); } } c.nivelIni ??= Math.floor(p); c.nivel = Math.floor(p); progAnt = { nome, p }; } }
-    diaSet(d); } catch { /* nunca derruba nada */ } };
+    diaSet(d); } catch { /* nunca derruba nada */ }
+    try { resumoDiarioWebhook(); } catch { /* v7.3 */ } };
   TW.interval(amostrarDia, 60e3);
+
+  /* v7.3 DIÁRIO EM TEXTO: __uoAuto.resumo(3) = últimos 3 dias, uma linha por dia e personagem (nível, min de caça, XP, mortes, virtudes reativadas, reposições, alertas) */
+  const diaChave = (deslocDias = 0) => { const d = new Date(); d.setDate(d.getDate() - deslocDias); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const linhaChar = (n, c) => { const min = Math.round((c.min || 0) + (c.minManual || 0)), xp = (c.ganho || 0) + (c.ganhoManual || 0);
+    return `${n} nv ${c.nivelIni ?? '?'}→${c.nivel ?? '?'}, ${min} min caça, ${xp >= 0 ? '+' : ''}${xp.toFixed(1)}% XP, ${c.mortes || 0} morte(s), ${c.virtudes || 0} virtude(s) reativada(s), ${c.reposicoes || 0} reposição(ões), ${c.alertas || 0} alerta(s)`; };
+  const resumoDiaTexto = (k, comAlertas = false) => { const d = LSD.get('dia.' + k, null); if (!d) return `${k}: sem registro`;
+    const cs = Object.entries(d.chars || {}).filter(([n, c]) => n !== '-' || c.alertas); const linhas = cs.map(([n, c]) => '  ' + linhaChar(n === '-' ? '(sem personagem)' : n, c));
+    let t = `${k}:` + (linhas.length ? '\n' + linhas.join('\n') : ' nada registrado');
+    if (comAlertas && (d.alertas || []).length) t += `\n  alertas do dia (${d.alertas.length}):\n` + d.alertas.slice(-10).map(a => '   - ' + String(a).slice(0, 180)).join('\n');
+    return t; };
+  const resumoDias = (dias = 3) => { const n = Math.max(1, Math.min(DIAS_DIARIO, parseInt(dias, 10) || 3)), out = []; for (let i = 0; i < n; i++) out.push(resumoDiaTexto(diaChave(i))); return out.join('\n'); };
+
+  /* v7.3 AVISO EXTERNO (webhook), DESLIGADO por padrão (cfg.webhookUrl = ''). Só texto: as linhas ALERTA do log (a mesma no máx. 1 vez a cada 30 min; no máx. 20 envios por hora)
+     e um resumo diário às 07:00 BRT (dia anterior, do diário). fetch assíncrono com tempo limite de 8 s; nunca bloqueia o ciclo; falha registrada no máx. 1 vez por hora, sem repetir o envio.
+     Sem @grant: se o site bloquear (CSP connect-src ou CORS), o envio falha e fica no log; a alternativa seria GM_xmlhttpRequest + @connect (decisão do usuário). */
+  const webhookLigado = () => typeof cfg.webhookUrl === 'string' && /^https:\/\/\S+$/i.test(cfg.webhookUrl.trim());
+  const montarEnvio = texto => { const url = cfg.webhookUrl.trim(), tipo = String(cfg.webhookTipo || 'discord').toLowerCase();
+    if (tipo === 'telegram') { const b = new URLSearchParams(); b.set('chat_id', String(cfg.webhookChatId || '')); b.set('text', String(texto).slice(0, 4000)); return { url, body: b }; }
+    if (tipo === 'generico' || tipo === 'genérico') return { url, body: String(texto).slice(0, 4000), headers: { 'Content-Type': 'text/plain;charset=UTF-8' } };
+    const fd = new FormData(); fd.append('content', String(texto).slice(0, 1900)); return { url, body: fd }; }; // Discord: multipart (pedido simples, sem preflight de CORS)
+  const enviarWebhook = async (texto, timeoutMs = 8000) => {
+    if (!webhookLigado()) return { ok: false, erro: 'desligado (cfg.webhookUrl vazio ou sem https)' };
+    if (typeof fetch !== 'function') return { ok: false, erro: 'fetch indisponível' };
+    let env; try { env = montarEnvio(texto); } catch (e) { return { ok: false, erro: 'montagem: ' + (e?.message || e) }; }
+    const tentar = async modo => { const ac = typeof AbortController === 'function' ? new AbortController() : null; const to = TW.timeout(() => { try { ac?.abort(); } catch {} }, timeoutMs);
+      try { const r = await fetch(env.url, { method: 'POST', body: env.body, headers: env.headers, mode: modo, signal: ac?.signal, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+        return modo === 'no-cors' ? { ok: true, opaco: true } : { ok: !!r.ok, status: r.status, ...(r.ok ? {} : { erro: 'HTTP ' + r.status }) }; }
+      finally { TW.clear(to); } };
+    try { return await tentar('cors'); }
+    catch (e) { const m1 = e?.name === 'AbortError' ? 'tempo esgotado (8 s)' : String(e?.message || e); if (e?.name === 'AbortError') return { ok: false, erro: m1 };
+      try { const r = await tentar('no-cors'); return { ...r, aviso: `resposta bloqueada (${m1}): enviado sem confirmação` }; } // CORS: o pedido simples sai, a resposta fica opaca
+      catch (e2) { return { ok: false, erro: `${m1} / ${e2?.name === 'AbortError' ? 'tempo esgotado' : String(e2?.message || e2)} (CSP/CORS do site? veja o relatório da v7.3)` }; } }
+  };
+  const falhaWebhook = erro => { try { if (Date.now() - LS.get('t.webhookFalha', 0) < 36e5) return; LS.set('t.webhookFalha', Date.now()); log(`webhook falhou: ${String(erro || '?').slice(0, 160)}`); } catch {} };
+  const enviarSemBloquear = texto => { try { enviarWebhook(texto).then(r => { if (!r.ok) falhaWebhook(r.erro); }, e => falhaWebhook(e?.message || e)); } catch (e) { falhaWebhook(e?.message || e); } };
+  function avisarAlerta(m) {
+    if (!webhookLigado()) return false; const agora = Date.now(), st = LS.get('webhook.env', { h: [], ult: {} }); st.h = (st.h || []).filter(t => agora - t < 36e5); st.ult = st.ult || {};
+    for (const [k, t] of Object.entries(st.ult)) if (agora - t >= 30 * 60e3) delete st.ult[k];
+    const chave = String(m).slice(0, 200); if (st.ult[chave] || st.h.length >= 20) return false;
+    st.h.push(agora); st.ult[chave] = agora; LS.set('webhook.env', st);
+    enviarSemBloquear(`[uoAuto] ${new Date().toLocaleTimeString('pt-BR').slice(0, 5)} ${String(m).slice(0, 1800)}`); return true;
+  }
+  const resumoDiarioWebhook = (forcar = false) => {
+    if (!webhookLigado()) return false; const { h } = brt(), marca = diaChave(0);
+    if (!forcar && (h !== 7 || LS.get('webhook.resumoDia', '') === marca)) return false;
+    LS.set('webhook.resumoDia', marca); // marca antes de enviar: falha não repete em loop
+    enviarSemBloquear(`[uoAuto] resumo diário (${diaChave(1)})\n${resumoDiaTexto(diaChave(1), true)}`); return true;
+  };
 
   const api = {
     version: VERSAO, // v5.9.21: lia '5.9.17' fixo; v7.1: VERSAO (compara cópias duplicadas)
@@ -2078,8 +2230,12 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { encerrado = true; if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; }, // v7.1: marca 'encerrado' (o ciclo em andamento sai)
-    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i) => vestirDaMochila(n, i), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i) => vestirDaMochila(n, i), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: (dias = 3) => resumoDias(dias), resumoHoras: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
+    async testarWebhook() { /* v7.3 */ const r = await enviarWebhook(`[uoAuto] teste do aviso externo (v ${VERSAO}) ${new Date().toLocaleString('pt-BR')}`); log(`webhook: teste ${r.ok ? (r.opaco ? 'enviado (sem confirmação: resposta bloqueada pelo CORS)' : 'enviado') : 'falhou: ' + r.erro}`); return r; },
+    _virt: modo => manterVirtudes(modo), _cuidarVirt: () => cuidarVirtudes(nomePersonagem()), _marcarPend: (l, o) => marcarPendentes(l || VIRT_MORTE, Date.now(), o || 'teste'), _semProtecao: () => semProtecao(),
+    _consumo: sup => registrarConsumo(sup), _pisoReag: () => pisoReag(), _abaixoPiso: sup => reagAbaixoPiso(sup), _cuidarCaca: () => cuidarCaca(), _ocioso: v => { ociosoDesde = v; }, _disjuntor: d => disjuntorProprio(d), _cacaBoa: n => checarCacaBoa(n || nomePersonagem()),
+    _sessXP: v => { sessXP = v; }, _avisarAlerta: m => avisarAlerta(m), _resumoDiario: f => resumoDiarioWebhook(f), _webhook: (t, ms) => enviarWebhook(t, ms), _motivoReab: (sup, e) => (precisaRepor(sup, e) ? motivoReab(e ? 'item essencial acabando: ' : 'fora do grupo: ') : null), _reabastecer: m => reabastecer(m), _diaContar: (n, c, k) => diaContar(n, c, k),
   };
   save();
   /* v7.1: uma cópia ANTIGA instalada junto (sem esta regra) chama stop() nesta e grava a dela em window.__uoAuto. A propriedade com setter recusa versão mais antiga:

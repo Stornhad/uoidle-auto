@@ -14,3 +14,5 @@ O Tampermonkey verifica atualizações sozinho (`@updateURL`).
 - `__uoAuto.xp()` — XP/h por caçada (melhores primeiro); `__uoAuto.xp('Stornhad')` filtra por personagem
 - `copy(__uoAuto.logs.slice(-40).join('\n'))` — copia o log recente
 - `__uoAuto.set({ chave: valor })` — muda uma configuração
+- `__uoAuto.resumo(3)` — diário em texto dos últimos 3 dias (nível, minutos de caça, XP, mortes, virtudes, reposições, alertas)
+- `__uoAuto.testarWebhook()` — envia uma mensagem de teste para o aviso externo (`__uoAuto.set({ webhookUrl: '...', webhookTipo: 'discord' })`; desligado por padrão)

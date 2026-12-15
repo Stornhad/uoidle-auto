@@ -17,5 +17,5 @@ const solo=`<div class="gump-frame party-gump oculto"><div class="party-slot-car
  w=mk(P,{log:JSON.stringify(logs),jogoGrande:big},390000); try{w.localStorage.setItem('jogo',big);}catch(e){}
  let erro=null; try{ for(let i=0;i<50;i++) w.__uoAuto.set({teste:i}); }catch(e){erro=e.message}
  t('armazenamento cheio não derruba: '+(erro||'sem erro'),!erro);
- {const n=JSON.parse(w.localStorage.getItem('uoAuto.log')).length; t('log podado para caber ('+n+')',n<=460);}
+ {const lg=JSON.parse(w.localStorage.getItem('uoAuto.log')),n=lg.length; t('log podado para caber ('+n+') (v7.3: corta pela metade, não mais para 400)',n<1500&&n>=400&&/config atualizada/.test(lg[n-1]));}
  console.log(`\n${ok} ok, ${bad} falhas`);process.exit(bad?1:0);})();
