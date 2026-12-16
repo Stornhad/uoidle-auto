@@ -16,3 +16,4 @@ O Tampermonkey verifica atualizações sozinho (`@updateURL`).
 - `__uoAuto.set({ chave: valor })` — muda uma configuração
 - `__uoAuto.resumo(3)` — diário em texto dos últimos 3 dias (nível, minutos de caça, XP, mortes, virtudes, reposições, alertas)
 - `__uoAuto.testarWebhook()` — envia uma mensagem de teste para o aviso externo (`__uoAuto.set({ webhookUrl: '...', webhookTipo: 'discord' })`; desligado por padrão)
+- `JSON.parse(localStorage['uoAuto.snapEquip.Elentari'])` — último diagnóstico de equipamento faltando (v7.4: corpo, peças de equipamento da mochila e se ela abriu)
