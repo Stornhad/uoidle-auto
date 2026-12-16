@@ -17,3 +17,4 @@ O Tampermonkey verifica atualizações sozinho (`@updateURL`).
 - `__uoAuto.resumo(3)` — diário em texto dos últimos 3 dias (nível, minutos de caça, XP, mortes, virtudes, reposições, alertas)
 - `__uoAuto.testarWebhook()` — envia uma mensagem de teste para o aviso externo (`__uoAuto.set({ webhookUrl: '...', webhookTipo: 'discord' })`; desligado por padrão)
 - `JSON.parse(localStorage['uoAuto.snapEquip.Elentari'])` — último diagnóstico de equipamento faltando (v7.4: corpo, peças de equipamento da mochila e se ela abriu)
+- `__uoAuto.set({ energiaMinimaSozinho: 15, mortesFamilia: 2, consertoVestirMin: 20 })` — v7.5: energia para voltar a caçar sem outro personagem disponível, mortes na família para evitá-la e intervalo do conserto+vestir (`consertoVestir: false` desliga)
