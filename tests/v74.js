@@ -75,7 +75,7 @@ const LOG=w=>(J(w,'log',[])||[]).join('\n');const N=(w,re)=>(LOG(w).match(re)||[
   { const ep=J(w,'faltaEp.Elentari'); ep.desde-=10*60e3; S(w,'faltaEp.Elentari',ep); }
   S(w,'t.equipProx.Elentari',Date.now()-1); S(w,'t.vestir.Elentari',Date.now()-10*60e3);
   r=await w.__uoAuto._cuidarEquip('Elentari');
-  t('reconferência: ainda faltando após 10 min, tenta vestir de novo', r==='falta' && /ainda faltando \(armadura do peito.*\) após 10 min; próxima conferência em 10 min/.test(LOG(w)) && N(w,/vestir Elentari: /g)===2);
+  t('reconferência: ainda faltando após 10 min, tenta vestir de novo', r==='falta' && /ainda faltando \(armadura do peito.*\) após 10 min; próxima conferência em 10 min/.test(LOG(w)) && N(w,/vestir Elentari: \d+ peça/g)===2); // v7.6: conta só o resumo (há também uma linha por peça)
 
   /* ---------- 4) rate limit do ALERTA (1x/h por personagem e peça) ---------- */
   t('segunda conferência na mesma hora: ALERTA não repete', N(w,/ALERTA: Elentari/g)===1);

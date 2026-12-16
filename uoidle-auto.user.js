@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      7.5
+// @version      7.6
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -10,6 +10,15 @@
 
 (() => {
   'use strict';
+  /* v7.6 (16/12): 1) vestir da mochila: o clique simples no item da mochila não abre o menu do item no jogo real. Novo cliqueReal(el): pointerover, pointerenter, mouseover, mouseenter,
+        pointerdown, mousedown, pointerup, mouseup e click no centro do elemento; usado em todo clique em item/slot (mochila e boneco). Espera o menu (.item-bag-menu, flutuante) até 1,5 s
+        e clica só 'Equip'. Menu que não abre = 1 tentativa com contextmenu e depois 'sem menu: X' (NÃO dispara conserto); só 'sem botão Equip: X' com o menu aberto indica peça quebrada.
+        Mochila fechada/que não abriu é registrada à parte ('mochila fechada/não abriu'), nunca como 'não achei na mochila'. vis() aceita elemento flutuante (offsetParent null com tamanho na tela).
+     2) janelas: o fim do ciclo NÃO fecha nada com o script pausado (ou cópia encerrada) nem até 90 s depois de qualquer clique/tecla/rolagem real do usuário (event.isTrusted);
+        janela que surge logo depois de uma entrada real fica marcada como do usuário e nunca é fechada pelo script. Mantida a regra antiga (só fecha janela nova do ciclo, dos tipos do script)
+        por ser a mais simples e segura; document.hasFocus() não foi usado (a entrada real já cobre o usuário interagindo).
+     3) abrirMochila: mochila que já estava aberta sem o script abrir conta como do usuário e não é fechada.
+     Sem venda, descarte, banco ou distribuição de pontos. */
   /* v7.5 (16/12): 1) conserto e vestir: falta real com as peças na mochila (ou sem botão Equip, peça com durabilidade 0) = 'Repair all' forçado no Ferreiro, Tailor e Carpenter e depois veste da mochila
         (armadura, arma e por último o escudo, só com arma de uma mão); nomes casam ignorando prefixo de qualidade (exceptional…) e caixa. No máx. 1 ciclo a cada 20 min por personagem;
         'Repair all' bloqueado = ALERTA 1x/h com o texto do botão. Sucesso libera o personagem na hora.
@@ -34,7 +43,7 @@
      5) log de até 6000 linhas (corta pela metade se o armazenamento encher), diário de 30 dias com mortes/alertas/virtudes/reposições, __uoAuto.resumo(dias). */
   /* v7.1: script instalado duas vezes no Tampermonkey (as duas cópias rodam na mesma janela e 'ativo' saía 2x): a cópia de versão igual ou mais nova que já está ativa vence.
      Esta cópia só substitui uma versão mais antiga; a antiga para (timers e o ciclo em andamento, pela marca 'encerrado'). */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.5';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.6';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -288,7 +297,19 @@
   /* v5.8.20: pausa de verdade: gravada no navegador (sobrevive a recarga) e toda espera interna aborta a ação em andamento */
   const estaPausado = () => { try { return JSON.parse(localStorage.getItem('uoAuto.pausado') || 'false') === true; } catch { return false; } };
   const sleep = ms => new Promise((r, j) => TW.timeout(() => (estaPausado() || encerrado ? j(new Error('pausado')) : r()), ms)); // v7.1: cópia encerrada também aborta
-  const vis = el => el && el.offsetParent !== null;
+  /* v7.6: elemento flutuante (position:fixed, ex.: menu do item da mochila) tem offsetParent null mesmo visível: vale o tamanho na tela */
+  const vis = el => !!el && (el.offsetParent !== null || (() => { try { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } })());
+  /* v7.6: clique completo (confirmado no jogo real): o item da mochila só abre o menu com a sequência inteira de eventos de ponteiro/mouse; click() simples não abre */
+  const cliqueReal = el => {
+    if (!el || typeof el.dispatchEvent !== 'function') return false;
+    let r = null; try { r = el.getBoundingClientRect(); } catch {} const x = r ? (r.left || 0) + (r.width || 0) / 2 : 0, y = r ? (r.top || 0) + (r.height || 0) / 2 : 0;
+    const PE = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+    for (const tipo of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: tipo === 'pointerup' || tipo === 'mouseup' ? 0 : 1 };
+      el.dispatchEvent(tipo.startsWith('pointer') ? new PE(tipo, { ...o, pointerId: 1, pointerType: 'mouse', isPrimary: true }) : new MouseEvent(tipo, o));
+    }
+    return true;
+  };
   const q = s => [...document.querySelectorAll(s)].find(vis);
   const qa = s => [...document.querySelectorAll(s)].filter(vis);
   const btnTxt = re => qa('button').find(b => re.test(b.innerText.trim()));
@@ -1253,17 +1274,22 @@
       const nomes = t.split(', ').map(x => x.replace(/\s+\S+\/\S+$/, '').trim()).filter(Boolean); if (nomes.length >= 6) return nomes; }
     return [];
   };
+  const gumpDe = el => (el && (el.closest('.gump-frame') || el)) || null;
   const abrirMochila = async () => {
-    if (vis(q('.inventory-gump'))) return true;
+    { const ja = q('.inventory-gump'); if (vis(ja)) { const g = gumpDe(ja); if (!janelasAbertasPeloScript.has(g)) janelasDoUsuario.add(g); return true; } } // v7.6: aberta sem o script = do usuário (não fecha)
+    const marcar = () => { const g = gumpDe(q('.inventory-gump')); if (g) janelasAbertasPeloScript.add(g); return !!g; };
     await menuItem('(Character|Personagem)', '(Inventory|Backpack|Mochila|Invent[áa]rio|Bag|Bolsa)'); await sleep(600);
-    if (vis(q('.inventory-gump'))) return true;
-    if (await abrirBoneco()) { const bag = q('[data-paperdoll-janela] [data-drop-layer="21"]'); if (bag) { bag.click(); await sleep(700); } q('[data-equipamento-fechar]')?.click(); }
-    return vis(q('.inventory-gump'));
+    if (vis(q('.inventory-gump'))) return marcar();
+    if (await abrirBoneco()) { const bag = q('[data-paperdoll-janela] [data-drop-layer="21"]'); if (bag) { cliqueReal(bag); await sleep(700); } q('[data-equipamento-fechar]')?.click(); } // v7.6: slot do boneco com clique completo
+    return vis(q('.inventory-gump')) ? marcar() : false;
   };
+  /* v7.6: menu do item (.item-bag-menu) é flutuante: vale existir e não estar escondido (não usa offsetParent) */
+  const menuDoItem = () => [...document.querySelectorAll('.item-bag-menu')].reverse().find(m => { if (!m.isConnected) return false; if (vis(m)) return true; try { const cs = getComputedStyle(m); return cs.display !== 'none' && cs.visibility !== 'hidden'; } catch { return true; } }) || null;
+  const esperarMenu = async (ms = 1500) => { for (let t = 0; ; t += 150) { const m = menuDoItem(); if (m || t >= ms) return m; await sleep(150); } };
+  const escMenu = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   const vestirDaMochila = async (nome, itens, opts = {}) => {
-    vestirDaMochila.ult = null;
-    if (cfg.vestirDaMochila === false || fantasma()) return 0;
-    if (!opts.forcar) { if (Date.now() - LS.get('t.vestir.' + nome, 0) < Math.max(5, (+cfg.equipRecheckMin || 10) - 1) * 60e3) return 0; } LS.set('t.vestir.' + nome, Date.now()); // v7.4: acompanha a reconferência (10 min), com folga de 1 min; v7.5: o conserto força
+    if (cfg.vestirDaMochila === false || fantasma()) { vestirDaMochila.ult = null; return 0; }
+    if (!opts.forcar) { if (Date.now() - LS.get('t.vestir.' + nome, 0) < Math.max(5, (+cfg.equipRecheckMin || 10) - 1) * 60e3) return 0; } LS.set('t.vestir.' + nome, Date.now()); vestirDaMochila.ult = null; // v7.6: tentativa pulada pelo intervalo mantém o resultado anterior // v7.4: acompanha a reconferência (10 min), com folga de 1 min; v7.5: o conserto força
     const quero0 = nomesBons(nome); if (!quero0.length) { log(`vestir ${nome}: sem lista de peças conhecidas`); return 0; }
     /* v7.5: ordem armadura → arma → escudo; escudo só se a arma (no corpo ou a vestir) não for de duas mãos */
     const corpo = (itens || []).filter(i => i.nome && i.nome !== '?');
@@ -1271,21 +1297,25 @@
     const duasMaos = armas.some(n => RE_DUAS_MAOS.test(n));
     const ordem = { armadura: 0, arma: 1, escudo: 2 }, quero = quero0.map((n, i) => ({ n, i })).sort((a, b) => ordem[tipoPeca(a.n)] - ordem[tipoPeca(b.n)] || a.i - b.i).map(x => x.n);
     const vestidos = {}; corpo.forEach(i => { const n = normPeca(i.nome); vestidos[n] = (vestidos[n] || 0) + 1; });
-    if (!(await abrirMochila())) { log(`vestir ${nome}: não consegui abrir a mochila`); vestirDaMochila.ult = { nome, t: Date.now(), aberta: false, feitos: [], semPeca: [], semBotao: [] }; return 0; }
-    const feitos = [], semPeca = [], semBotao = [], pulados = [];
+    if (!(await abrirMochila())) { log(`vestir ${nome}: mochila fechada/não abriu (não dá para dizer se as peças estão nela)`); vestirDaMochila.ult = { nome, t: Date.now(), aberta: false, feitos: [], semPeca: [], semBotao: [], semMenu: [], semMochila: quero.slice() }; return 0; }
+    const feitos = [], semPeca = [], semBotao = [], semMenu = [], semMochila = [], pulados = [];
     for (const n of quero) {
       const nn = normPeca(n); if (vestidos[nn] > 0) { vestidos[nn]--; continue; }
       if (tipoPeca(n) === 'escudo' && duasMaos) { pulados.push(n); continue; }
+      if (!vis(q('.inventory-gump')) && !(await abrirMochila())) { semMochila.push(n); log(`vestir ${nome}: mochila fechada/não abriu: ${n}`); continue; } // v7.6: mochila fechada ≠ peça ausente
       const slot = qa('.inventory-gump .container-slot-filled').find(e => mesmaPeca(e.querySelector('[aria-label]')?.getAttribute('aria-label'), n));
       if (!slot) { semPeca.push(n); continue; }
-      slot.click(); await sleep(500);
-      let m = q('.item-bag-menu'); if (!m || !vis(m)) { slot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await sleep(500); m = q('.item-bag-menu'); }
-      const bt = m && [...m.querySelectorAll('button')].find(b => /^(Equip|Equipar|Vestir)$/i.test(b.innerText.trim())); // só 'Equip': nunca 'Mark as spare', 'Destroy' ou venda
-      if (!bt) { semBotao.push(n); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); continue; }
-      bt.click(); await sleep(700); feitos.push(n);
+      if (menuDoItem()) { escMenu(); await sleep(150); } // menu de outro item ainda aberto
+      cliqueReal(slot); let m = await esperarMenu(1500); // v7.6: clique simples não abre o menu no jogo real
+      if (!m) { cliqueReal(slot); let r = null; try { r = slot.getBoundingClientRect(); } catch {}
+        slot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, view: window, button: 2, buttons: 2, clientX: r ? r.left + r.width / 2 : 0, clientY: r ? r.top + r.height / 2 : 0 })); m = await esperarMenu(1000); }
+      if (!m) { semMenu.push(n); log(`vestir ${nome}: sem menu: ${n}`); continue; } // falha de clique: não é peça quebrada
+      const bt = [...m.querySelectorAll('button')].find(b => /^(Equip|Equipar|Vestir)$/i.test(b.innerText.trim())); // só 'Equip': nunca 'Mark as spare', 'Destroy' ou venda
+      if (!bt) { semBotao.push(n); log(`vestir ${nome}: sem botão Equip: ${n}`); escMenu(); continue; }
+      bt.click(); await sleep(700); feitos.push(n); log(`vestir ${nome}: vesti: ${n}`); // clique simples no botão Equip funciona (confirmado)
     }
-    vestirDaMochila.ult = { nome, t: Date.now(), aberta: true, feitos, semPeca, semBotao };
-    log(`vestir ${nome}: ${feitos.length} peça(s) da mochila para o corpo${feitos.length ? ' (' + feitos.join(', ') + ')' : ''}${semPeca.length ? '; não achei na mochila: ' + semPeca.join(', ') : ''}${semBotao.length ? '; sem botão Equip: ' + semBotao.join(', ') : ''}${pulados.length ? '; escudo não (arma de duas mãos): ' + pulados.join(', ') : ''}`);
+    vestirDaMochila.ult = { nome, t: Date.now(), aberta: true, feitos, semPeca, semBotao, semMenu, semMochila };
+    log(`vestir ${nome}: ${feitos.length} peça(s) da mochila para o corpo${feitos.length ? ' (' + feitos.join(', ') + ')' : ''}${semPeca.length ? '; não achei na mochila: ' + semPeca.join(', ') : ''}${semBotao.length ? '; sem botão Equip: ' + semBotao.join(', ') : ''}${semMenu.length ? '; sem menu (clique não abriu): ' + semMenu.join(', ') : ''}${semMochila.length ? '; mochila fechada/não abriu: ' + semMochila.join(', ') : ''}${pulados.length ? '; escudo não (arma de duas mãos): ' + pulados.join(', ') : ''}`);
     return feitos.length;
   };
   /* v7.4: momento da última morte do personagem (fantasma, log do jogo, janela de morte ou histórico de mortes) */
@@ -1328,6 +1358,8 @@
     const ult = vestirDaMochila.ult && vestirDaMochila.ult.nome === nome && agora - vestirDaMochila.ult.t < 5 * 60e3 ? vestirDaMochila.ult : null;
     const semBotao = ult ? ult.semBotao : [], quebradas = (itens || []).filter(i => i.nome && i.nome !== '?' && i.dur === 0).map(i => i.nome);
     const nm = await pecasNaMochila(nome, itens);
+    /* v7.6: peça na mochila cujo menu não abriu (falha de clique) não é motivo de conserto; só 'sem botão Equip' com o menu aberto, durabilidade 0, ou peça na mochila sem tentativa recente */
+    if (ult && (ult.semMenu || []).length) nm.lista = nm.lista.filter(n => !ult.semMenu.some(x => mesmaPeca(x, n)) || semBotao.some(x => mesmaPeca(x, n)));
     const motivo = [semBotao.length ? `sem botão Equip: ${semBotao.join(', ')}` : '', nm.lista.length ? `na mochila${nm.fonte === 'snapshot' ? ' (pelo snapshot)' : ''}: ${nm.lista.join(', ')}` : '', quebradas.length ? `quebradas no corpo: ${quebradas.join(', ')}` : ''].filter(Boolean).join('; ');
     if (!motivo) return null;
     LS.set('t.consVest.' + nome, agora); LS.set('consertando.' + nome, agora);
@@ -2002,7 +2034,26 @@
   /* v5.9.12: janelas que o script abriu neste ciclo (NPCs, loja, coleta, equipamento, mochila, virtudes, guilda) são fechadas no fim; as que já estavam abertas ficam */
   const JANELAS_DO_SCRIPT = /npcs-gump|city-shop-gump|mina-gump|couro-gump|fazenda|lenhador|equipamento-gump|inventory-gump|virtude|guild|guilda|missao|bestiario|wiki/i;
   let janelasAntes = new Set();
-  const fecharJanelasDoScript = antes => { for (const g of document.querySelectorAll('.gump-frame')) { if (antes.has(g) || !JANELAS_DO_SCRIPT.test(g.className) || /party|chat|hud|hunt-gump|changelog/.test(g.className)) continue; g.querySelector('.gump-frame-close')?.click(); } };
+  /* v7.6: o fim do ciclo fechava a mochila que o usuário abriu no meio do ciclo (até com o script pausado). Agora: pausado/encerrado = não fecha nada; entrada real do usuário
+     (clique, tecla, rolagem com isTrusted) nos últimos 90 s = não fecha nada; janela que surge logo depois de uma entrada real ou mochila já aberta sem o script = do usuário, nunca fechada. */
+  const ENTRADA_USUARIO_MS = 90e3;
+  let ultimaEntrada = 0, ultMarca = 0;
+  const janelasDoUsuario = new WeakSet(), janelasAbertasPeloScript = new WeakSet();
+  const aoEntradaUsuario = ev => {
+    if (!ev || ev.isTrusted !== true || encerrado) return;
+    const agora = Date.now(); ultimaEntrada = agora; if (agora - ultMarca < 250) return; ultMarca = agora;
+    const antes = new Set(document.querySelectorAll('.gump-frame'));
+    const marcar = () => { try { for (const g of document.querySelectorAll('.gump-frame')) if (!antes.has(g) && !janelasAbertasPeloScript.has(g)) janelasDoUsuario.add(g); } catch {} };
+    setTimeout(marcar, 400); setTimeout(marcar, 1500);
+  };
+  for (const tp of ['pointerdown', 'mousedown', 'keydown', 'click', 'wheel']) document.addEventListener(tp, aoEntradaUsuario, { capture: true, passive: true });
+  const fecharJanelasDoScript = antes => {
+    if (encerrado || estaPausado()) return 0;
+    if (Date.now() - ultimaEntrada < ENTRADA_USUARIO_MS) return 0;
+    let n = 0;
+    for (const g of document.querySelectorAll('.gump-frame')) { if (antes.has(g) || janelasDoUsuario.has(g) || !JANELAS_DO_SCRIPT.test(g.className) || /party|chat|hud|hunt-gump|changelog/.test(g.className)) continue; const x = g.querySelector('.gump-frame-close'); if (x) { x.click(); n++; } }
+    return n;
+  };
   /* v5.9.27: grupo em que o personagem entrou SEM ser pelo script (você clicou, sem pausar) = escolhido por você.
      Antes só valia depois de pausar e retomar; sem isso a reavaliação, o rendimento baixo e a saída por nível tiravam o personagem do grupo. */
   const detectarEscolhaUsuario = () => {
@@ -2427,7 +2478,7 @@
     diario: (k) => { const d = diaGet(k); const t = Object.entries(d.min).map(([e, m]) => ({ estado: e, horas: +(m / 60).toFixed(2) })); console.table(t); console.table(Object.entries(d.chars).map(([n, c]) => ({ personagem: n, nivel: c.nivel, horasCacando: +((c.min || 0) / 60).toFixed(1), horasManual: +((c.minManual || 0) / 60).toFixed(1), nivelGanhoScript: +((c.ganho || 0) / 100).toFixed(2), nivelGanhoManual: +((c.ganhoManual || 0) / 100).toFixed(2), mortes: c.mortes || 0 }))); return d; },
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { encerrado = true; if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; }, // v7.1: marca 'encerrado' (o ciclo em andamento sai)
-    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i) => vestirDaMochila(n, i), _verificarEquip: () => verificarEquipamento(), _cuidarEquip: n => cuidarEquipamento(n || nomePersonagem()), _morteTs: n => morteTs(n), _semEquipAtivo: n => semEquipAtivo(n), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: (dias = 3) => resumoDias(dias), resumoHoras: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
+    _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i, o) => vestirDaMochila(n, i, o), _cliqueReal: el => cliqueReal(el), _fecharJanelas: antes => fecharJanelasDoScript(antes || new Set()), _ultimaEntrada: () => ultimaEntrada, _abrirMochila: () => abrirMochila(), _vestirUlt: () => vestirDaMochila.ult, _verificarEquip: () => verificarEquipamento(), _cuidarEquip: n => cuidarEquipamento(n || nomePersonagem()), _morteTs: n => morteTs(n), _semEquipAtivo: n => semEquipAtivo(n), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), xp: resumoXP, resumo: (dias = 3) => resumoDias(dias), resumoHoras: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
     async testarWebhook() { /* v7.3 */ const r = await enviarWebhook(`[uoAuto] teste do aviso externo (v ${VERSAO}) ${new Date().toLocaleString('pt-BR')}`); log(`webhook: teste ${r.ok ? (r.opaco ? 'enviado (sem confirmação: resposta bloqueada pelo CORS)' : 'enviado') : 'falhou: ' + r.erro}`); return r; },
     _virt: modo => manterVirtudes(modo), _cuidarVirt: () => cuidarVirtudes(nomePersonagem()), _marcarPend: (l, o) => marcarPendentes(l || VIRT_MORTE, Date.now(), o || 'teste'), _semProtecao: () => semProtecao(),
