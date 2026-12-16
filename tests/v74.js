@@ -23,7 +23,7 @@ const L=(w,k)=>w.localStorage.getItem('uoAuto.'+k);const J=(w,k,d=null)=>{try{re
 const LOG=w=>(J(w,'log',[])||[]).join('\n');const N=(w,re)=>(LOG(w).match(re)||[]).length;
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão / regras fixas ---------- */
-  t('@version 7.4 e constante interna 7.4', /\/\/ @version\s+7\.4\n/.test(code) && /GM_info\?\.script\?\.version\) \|\| '7\.4';/.test(code));
+  t('@version 7.4+ e constante interna igual (v7.5: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=4;})());
   t('cabeçalho de changelog v7.4', /\/\* v7\.4 \(15\/12\): 1\) equipamento depois da morte/.test(code));
   t('padrões novos: equipAposMorteMin 8 e equipRecheckMin 10', /equipAposMorteMin: 8,/.test(code) && /equipRecheckMin: 10,/.test(code));
   t('nenhum texto "volto em ~2 h" para falta de equipamento', !/sem equipamento: passo a vez a outro personagem \(volto em ~2 h\)/.test(code));
@@ -95,7 +95,7 @@ const LOG=w=>(J(w,'log',[])||[]).join('\n');const N=(w,re)=>(LOG(w).match(re)||[
 
   /* ---------- 5) snapshot de diagnóstico ---------- */
   let sn=J(w,'snapEquip.Elentari');
-  t('snapshot salvo em uoAuto.snapEquip.Elentari', sn && sn.nome==='Elentari' && sn.versao==='7.4' && Array.isArray(sn.corpo));
+  t('snapshot salvo em uoAuto.snapEquip.Elentari', sn && sn.nome==='Elentari' && /^7\.\d+$/.test(sn.versao) && Array.isArray(sn.corpo));
   t('snapshot: corpo, mochila aberta e peças de equipamento da mochila', sn.corpo.some(x=>/Shadow iron broadsword/.test(x)) && sn.mochilaAberta===true && sn.mochilaEquip.includes('Leather gloves') && !sn.mochilaEquip.includes('Bandage'));
   t('snapshot: peças conhecidas em nenhum dos dois', sn.nemCorpoNemMochila.includes('Shadow iron platemail tunic') && sn.nemCorpoNemMochila.includes('Orcish Visage'));
   t('snapshot uma vez por episódio (3 conferências, 1 diagnóstico)', N(w,/diagnóstico equipamento Elentari/g)===1);
