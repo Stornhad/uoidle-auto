@@ -50,7 +50,7 @@ const gump=(w,cls)=>{const g=w.document.createElement('div');g.className='gump-f
 const pausa=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão e regras fixas ---------- */
-  t('@version 7.6 e constante interna 7.6', /\/\/ @version\s+7\.6\n/.test(code) && /GM_info\?\.script\?\.version\) \|\| '7\.6';/.test(code));
+  t('@version 7.6+ e constante interna igual (v7.7: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=6;})());
   t('cabeçalho de changelog v7.6', /\/\* v7\.6 \(16\/12\): 1\) vestir da mochila/.test(code));
   t('guard de cópia duplicada mantido', /outra cópia do script já está ativa/.test(code) && /cópia antiga do script/.test(code));
   { const i=code.indexOf('const cliqueReal'),j=code.indexOf('const q = s =>');const tr=code.slice(i,j);
