@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      7.8
+// @version      7.9
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -10,61 +10,22 @@
 
 (() => {
   'use strict';
-  /* v7.8 (18/12): 1) leitura do corpo: a v7.7 lia o nome da peça no PRIMEIRO tooltip visível da página (q('.item-tooltip')). O cliqueReal da v7.6 (vestir da mochila) passa o mouse
-        no item e nunca tirava (sem pointerleave/mouseleave): o tooltip velho ficava aberto e todos os slots do corpo saíam com o mesmo nome ('Ring'), gerando 'sem cajado' falso no Stornhad
-        (18/12 08:59). Agora: depois de cada cliqueReal/hover o script dispara pointerout/pointerleave/mouseout/mouseleave (sem clicar em nada) e espera o tooltip sumir; o nome vem do próprio slot
-        (aria-label/title/alt do item dentro dele) e o tooltip só vale se for novo (apareceu ou mudou depois do hover deste slot) e casar com o slot. Travas: leitura implausível (3+ slots com o
-        mesmo nome ou todos iguais) = 'leitura inválida do corpo' (1 log por ciclo, relida após 20 s, nunca vira ALERTA nem falta, campo leituraInvalida no snapshot); 3 min depois de vestir
-        a falta só vale com leitura válida e a peça fora da mochila; ALERTA de falta só com 2 leituras válidas seguidas, separadas por 20 s ou mais.
-     2) tickets do boss: ~60 min antes de cada boss (00, 04, 08, 12, 16, 20) confere os tickets do personagem do boss (leitura de tickets existente; painel do boss aberto no máx. 1x por boss,
-        só fora de ação crítica). Faltando: 'boss das hh: faltam tickets (n/5) em X; aviso antecipado', ALERTA no máx. 1x/h por conta, e registra outro personagem com 5/5 e nível mínimo.
-        A regra de quem entra no boss não mudou.
-     3) troca de personagem: alvo com falta de equipamento conhecida (últimas 6 h, não resolvida, leitura válida) é pulado ('troca: pulei X (falta de equipamento conhecida: peça)');
-        todos com falta = troca mesmo assim com log. Usa só dados gravados. Boss: regra atual, só registra o aviso.
-     Sem venda, descarte, banco ou distribuição de pontos. */
-  /* v7.7 (17/12): 1) sem solo: cfg.semSolo (padrão ['Stornhad']; migração só acrescenta a chave se não existir) = nunca abre caçada própria nem fica caçando com 1 pessoa (nem no grupo de 1 que
-        o próprio script abriu); grupo que cai para 1 = sai e procura. Sem grupo adequado: busca ampla extra (líder até 10 níveis mais baixo, +20 de penalidade, família fraca aceita; família evitada
-        por mortes, nivelProtecao e a regra 'sem virtudes só guilda/amigo com 3+' continuam), depois passa a vez a outro personagem livre com energia (intervaloTroca) e, sem outro, espera na cidade
-        reavaliando a cada 2 min ('sem grupo: X não caça sozinho; aguardando' 1x/10 min, ALERTA 1x/h; parada legítima para o vigia). Caçada/grupo escolhido por você não é mexido
-        (grupoUsuario; caçada própria começada com o script pausado e retomada conta como sua).
-     2) disjuntor de solo (todos): a morte guarda grupo (tamanho) e solo no mortes.hist; 2 mortes com ≤1 pessoa em 30 min = sem caçada própria por 60 min (mesmo fluxo do semSolo), ALERTA 1x/h.
-     3) custo da morte: com 2 mortes em 30 min, caça conservadora e sem grupo, a Spirituality (28.500 gp) fica adiada até entrar num grupo; Compassion segue sendo comprada na hora.
-        Regra antiga mantida: sem Compassion/Spirituality só entra em grupo de guilda/amigo/seu com 3+; no boss nada é adiado.
-     Sem venda, descarte, banco ou distribuição de pontos. */
-  /* v7.6 (16/12): 1) vestir da mochila: o clique simples no item da mochila não abre o menu do item no jogo real. Novo cliqueReal(el): pointerover, pointerenter, mouseover, mouseenter,
-        pointerdown, mousedown, pointerup, mouseup e click no centro do elemento; usado em todo clique em item/slot (mochila e boneco). Espera o menu (.item-bag-menu, flutuante) até 1,5 s
-        e clica só 'Equip'. Menu que não abre = 1 tentativa com contextmenu e depois 'sem menu: X' (NÃO dispara conserto); só 'sem botão Equip: X' com o menu aberto indica peça quebrada.
-        Mochila fechada/que não abriu é registrada à parte ('mochila fechada/não abriu'), nunca como 'não achei na mochila'. vis() aceita elemento flutuante (offsetParent null com tamanho na tela).
-     2) janelas: o fim do ciclo NÃO fecha nada com o script pausado (ou cópia encerrada) nem até 90 s depois de qualquer clique/tecla/rolagem real do usuário (event.isTrusted);
-        janela que surge logo depois de uma entrada real fica marcada como do usuário e nunca é fechada pelo script. Mantida a regra antiga (só fecha janela nova do ciclo, dos tipos do script)
-        por ser a mais simples e segura; document.hasFocus() não foi usado (a entrada real já cobre o usuário interagindo).
-     3) abrirMochila: mochila que já estava aberta sem o script abrir conta como do usuário e não é fechada.
-     Sem venda, descarte, banco ou distribuição de pontos. */
-  /* v7.5 (16/12): 1) conserto e vestir: falta real com as peças na mochila (ou sem botão Equip, peça com durabilidade 0) = 'Repair all' forçado no Ferreiro, Tailor e Carpenter e depois veste da mochila
-        (armadura, arma e por último o escudo, só com arma de uma mão); nomes casam ignorando prefixo de qualidade (exceptional…) e caixa. No máx. 1 ciclo a cada 20 min por personagem;
-        'Repair all' bloqueado = ALERTA 1x/h com o texto do botão. Sucesso libera o personagem na hora.
-     2) troca de personagem: descansando ou sem energia com outro personagem da rotação livre, tenta a troca a cada 3 min (não só quando a energia zera). 'already in the world':
-        registra o texto da tela uma vez, espera ~3 min e tenta o MESMO personagem (não volta para o que está sem energia); 3 falhas seguidas = ALERTA único.
-     3) energia mínima: sem nenhum outro personagem disponível na rotação, volta a caçar com cfg.energiaMinimaSozinho (15) min em vez de 60.
-     4) vigia: '15 min sem caçar' não recarrega em parada legítima (descanso, sem equipamento/conserto, todos bloqueados, pausa de morte, janela do boss, aguardando troca);
-        registra 'parada legítima (motivo) há N min' no máx. 1x/30 min. Travamento de verdade continua recarregando.
-     5) mortes: família evitada por 12 h já na 2ª morte em 12 h (cfg.mortesFamilia 2; só caçadas do script, nunca grupo seu); depois de sair de um grupo por 2 mortes em 10 min, sem grupo próprio nessa família por 60 min.
-     6) falta que passa de 60 min: ALERTA 1x/h e conserto+vestir a cada 30 min (a leitura segue a cada 10 min).
-     Sem venda, descarte, banco ou distribuição de pontos. */
-  /* v7.4 (15/12): 1) equipamento depois da morte: com morte há menos de cfg.equipAposMorteMin (8) min ou ainda fantasma, a falta não vale: registra uma vez 'aguardando devolução pós-morte', relê a cada 60 s
-        e não passa a vez (a Elentari ficou ~1h30 parada 2x em 15/12 por falso alarme 26 s depois da morte). Só depois de 8 min ainda faltando vira falta real.
-     2) falta real: reconfere a cada cfg.equipRecheckMin (10) min, tentando vestir da mochila a cada conferência; ALERTA no máx. 1 vez por hora por personagem e peça (webhook da v7.3 segue igual);
-        o personagem volta a poder ser escolhido 10 min depois (antes 2 h).
-     3) diagnóstico das peças sumidas (só leitura): 1 snapshot por episódio (no máx. 1 a cada 30 min) com o corpo, as peças de equipamento da mochila e se ela abriu, em uoAuto.snapEquip.<nome>.
-     Sem compra, venda ou descarte de equipamento. */
-  /* v7.3 (15/12): 1) virtudes: depois de cada morte/fantasma confere TODAS (Compassion, Spirituality, Honesty, Justice), compra só as desligadas; checagem periódica a cada 30 min no máximo, antes das rotinas que encerram o ciclo.
-     2) reagentes de mago: a taxa de consumo não cai com o estoque zerado (piso enquanto houve uso recente) e há um piso fixo por reagente (cfg.reagPiso, 200, reduzido pelo peso livre).
-     3) disjuntor de grupo próprio parado: diagnóstico da janela da caçada; 3 seguidos = ALERTA, família evitada 1 h, passa a vez e só grupos de outros por 30 min.
-     4) aviso externo opcional (cfg.webhookUrl, desligado): linhas ALERTA e resumo diário às 07:00 BRT; __uoAuto.testarWebhook().
-     5) log de até 6000 linhas (corta pela metade se o armazenamento encher), diário de 30 dias com mortes/alertas/virtudes/reposições, __uoAuto.resumo(dias). */
-  /* v7.1: script instalado duas vezes no Tampermonkey (as duas cópias rodam na mesma janela e 'ativo' saía 2x): a cópia de versão igual ou mais nova que já está ativa vence.
-     Esta cópia só substitui uma versão mais antiga; a antiga para (timers e o ciclo em andamento, pela marca 'encerrado'). */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.8';
+  /* UO Idle — Auto: userscript (Tampermonkey) para o UO Idle (https://uoidle.com/jogar). Joga sozinho na aba do jogo: entra nos bosses do Doom Gauntlet,
+     caça em grupo público pelo nível do personagem, reabastece e conserta, cuida das virtudes e do equipamento e troca de personagem quando a energia acaba.
+     Instalar/atualizar: Tampermonkey > Criar novo script (ou abrir o script instalado), colar este arquivo inteiro no lugar e salvar. Uma cópia só por navegador.
+     Histórico de mudanças: CHANGELOG.md no repositório (https://github.com/Stornhad/uoidle-auto/blob/main/CHANGELOG.md).
+     Metas: 1) subir de nível o mais rápido possível (grupo público, XP medido, morrendo pouco);
+            2) ficar abastecido de itens e armadura (reagentes, poções, bandagens, conserto e vestir da mochila);
+            3) entrar sempre no boss do Doom Gauntlet com o personagem de maior nível da conta (que tenha energia).
+     Regras fixas: nunca vende, joga fora ou destrói itens; sem banco automático; nunca distribui pontos de skill/stat/atributo.
+     Console: window.__uoAuto (version, set, pausar, retomar, resumo, resumoHoras, testarWebhook, tick, simularMorte, lerMortes, lerEquipamento...).
+     Índice de seções (banners "===== NOME =====" ao longo do arquivo, na ordem em que aparecem):
+       CONFIGURAÇÃO · LEITURA DO JOGO (bestiário e XP esperado) · UTILITÁRIOS · LEITURA DO JOGO (janelas e menus) · REPARO / REABASTECIMENTO ·
+       ROTINAS (correio, diária, Prey) · LEITURA DO JOGO (guilda) · TROCA DE PERSONAGEM · LEITURA DO JOGO (wiki) · MORTE E PROMPTS ·
+       EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
+       TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
+       TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.9';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -76,6 +37,7 @@
   }
   let encerrado = false; // v7.1: stop() marca; o ciclo em andamento desta cópia aborta na próxima espera
 
+  /* ===== CONFIGURAÇÃO ===== */
   // =====================================================================
   // CONFIGURAÇÃO (pode mudar pelo console: __uoAuto.set({ margem: 5 }))
   // =====================================================================
@@ -174,6 +136,7 @@
   { let salvo = {}; try { salvo = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {} if (!Object.prototype.hasOwnProperty.call(salvo, 'semSolo')) { cfg.semSolo = [...DEFAULTS.semSolo]; salvarCfg(); } } // v7.7: só acrescenta se a chave não existir no cfg salvo
   if (!cfg.mig5810) { cfg.mig5810 = true; cfg.margemSolo = Math.min(cfg.margemSolo ?? 0, -3); salvarCfg(); } // v5.8.10: config antiga salva sobrescreve o padrão novo, então migra
 
+  /* ===== LEITURA DO JOGO (bestiário e XP esperado) ===== */
   // =====================================================================
   // TABELA DO BESTIÁRIO (wiki do jogo) — família -> criaturas
   // dif = a partir de qual dificuldade aparece; rec = nível recomendado (mínimo da faixa)
@@ -299,6 +262,7 @@
     return best;
   };
 
+  /* ===== UTILITÁRIOS ===== */
   // =====================================================================
   // UTILITÁRIOS
   // =====================================================================
@@ -407,6 +371,7 @@
     return false;
   };
 
+  /* ===== LEITURA DO JOGO (janelas e menus) ===== */
   // =====================================================================
   // JANELAS DO JOGO
   // =====================================================================
@@ -486,6 +451,7 @@
         if (Date.now() - avisoCheio > 10 * 60e3) { avisoCheio = Date.now(); try { console.warn('[uoAuto] armazenamento do navegador cheio: não gravei ' + k); badge('⚠ armazenamento do navegador cheio (veja __uoAuto.espaco())'); } catch {} }
         return false; } } } };
 
+  /* ===== REPARO / REABASTECIMENTO ===== */
   // =====================================================================
   // SUPRIMENTOS E REABASTECIMENTO
   // =====================================================================
@@ -811,6 +777,7 @@
     } finally { comprando = false; }
   };
 
+  /* ===== ROTINAS (correio, diária, Prey) ===== */
   // =====================================================================
   // ROTINAS: correio, recompensa diária, Prey
   // =====================================================================
@@ -858,6 +825,7 @@
     if (!recs.length) return null;
     return Math.max(...recs) + ((cfg.penalidadeDif || {})[dif] || 0) + ajusteChar();
   };
+  /* ===== LEITURA DO JOGO (guilda) ===== */
   // =====================================================================
   // GUILDA: membros, sigla e missões (lido da janela da guilda a cada 2 h)
   // =====================================================================
@@ -936,6 +904,7 @@
   const temMeuNoGrupo = () => { const p = cardsGrupo().map(nomeCard).join('\n') || q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return (cfg.meus || []).some(a => a !== nomePersonagem() && p.includes(a)); };
   const temAmigoNoGrupo = () => { const p = cardsGrupo().map(nomeCard).join('\n') || q('.party-sair')?.closest('.gump-frame')?.innerText || ''; return [...cfg.amigos, ...guilda().membros].some(a => p.includes(a) && a !== nomePersonagem()); };
 
+  /* ===== TROCA DE PERSONAGEM ===== */
   // =====================================================================
   // TROCA DE PERSONAGEM (energia zerada)
   // =====================================================================
@@ -990,6 +959,7 @@
 
 
   const classeAtual = () => { const t = q('.chrome-portrait-wrap')?.parentElement?.innerText.split('\n')[2] || ''; return (t.split('·')[0] || '').trim().toLowerCase(); };
+  /* ===== LEITURA DO JOGO (wiki) ===== */
   // =====================================================================
   // LEITURA DA WIKI (Bestiário) -> tabela de níveis recomendados
   // =====================================================================
@@ -1092,6 +1062,7 @@
     await sleep(6000);
   };
 
+  /* ===== MORTE E PROMPTS ===== */
   // =====================================================================
   // PROMPTS: vitória, baú, convites, pedidos, teleporte, atualização
   // =====================================================================
@@ -1187,6 +1158,7 @@
     if (novas.length > 3) { log(`log do jogo: ${novas.length} mortes de uma vez: trato só a mais recente`); novas = novas.slice(-1); }
     for (const mo of novas) processarMorte(nome, mo.monstro, mo.xp, mo.a, mo.d, false, mo.hm);
   };
+  /* ===== EQUIPAMENTO (leitura do corpo) ===== */
   const CAMADAS = { 1: 'mão 1', 2: 'mão 2/escudo', 13: 'peito', 4: 'pernas', 6: 'cabeça', 7: 'luvas', 19: 'braços', 10: 'pescoço', 22: 'túnica', 5: 'camisa', 3: 'botas', 17: 'saia/avental', 20: 'capa' };
   const MATERIAIS = /(dull copper|shadow|copper|bronze|golden|agapite|verite|valorite|oak|ash|yew|heartwood|bloodwood|frostwood|spined|horned|barbed)/i;
   const abrirBoneco = async () => { if (vis(q('[data-paperdoll-janela]'))) return true; await menuItem('(Character|Personagem)', '(Avatar|Equipment|Equipamento|Paperdoll)'); await sleep(600); return vis(q('[data-paperdoll-janela]')); };
@@ -1263,6 +1235,7 @@
   };
   const resumoEquip = () => { const e = LS.get('equip.' + nomePersonagem(), null); if (!e) return 'ainda não lido'; const l = e.itens.filter(i => i.nome).map(i => ({ espaco: CAMADAS[i.camada] || i.camada, item: i.nome, durabilidade: i.dur != null ? `${i.dur}/${i.durMax}` : '-', raridade: i.raridade || '', material: i.material, magico: i.magico ? 'sim' : '' })); console.table(l); console.log('Vazios:', e.itens.filter(i => !i.nome).map(i => CAMADAS[i.camada] || i.camada).join(', ')); return l; };
   // Compra reposição no Ferreiro (aba Buy): procura o item pelo nome no detalhe da loja e compra 1
+  /* ===== VIRTUDES ===== */
   /* v5.8.20: virtudes. Compassion e Spirituality acabam na morte (as outras contam 24 h e sobrevivem). Depois de uma morte elas ficam PENDENTES (virtPend.<nome>) e o script tenta em +1, +2, +3 e +8 min e depois a cada 10 min, relendo o painel para confirmar. Prioridade: Compassion. Sem ouro: tenta de novo assim que o ouro chegar ao custo. Enquanto houver pendência, a caça fica conservadora (semProtecao). */
   const VIRT_MORTE = ['Compassion', 'Spirituality'];
   const ESPERAS_VIRT = [1, 2, 3, 8]; // minutos depois da morte; depois disso, a cada 10
@@ -1359,6 +1332,7 @@
     const r = await manterVirtudes('periodica'); if (r.lidas) LS.set('virtTodas.' + nome, Date.now());
     return 'periodica';
   };
+  /* ===== EQUIPAMENTO (vestir, conserto, verificação) ===== */
   /* v6.9: peça fora do corpo e dentro da mochila (Elentari e MagoMerDin ficaram ~2 h parados em 12/12 com tudo na mochila). Ao confirmar a falta, o script vê quais peças da última lista boa estão na mochila e usa o menu da peça (botão 'Equip'). Desliga com cfg.vestirDaMochila=false. */
   const normNome = x => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
   /* v7.5: o menu da mochila pode trazer prefixo de qualidade ('exceptional spined studded leggings') e a lista boa guarda o nome sem ele: casa ignorando prefixos, artigo, quantidade e caixa */
@@ -1599,6 +1573,7 @@
     if (gastos.length) { log(`equipamento gasto (${gastos.map(i => `${i.nome} ${i.dur}/${i.durMax}`).join(', ')}): indo reparar`); await sairDaCacaEsperar(); await repararTudo(true); return 'reparou'; }
     return 'ok';
   };
+  /* ===== MORTE E PROMPTS (continuação) ===== */
   const checarMorte = () => {
     for (const e of document.querySelectorAll('[class*=chat] *, [class*=aviso] *, [class*=toast] *, [class*=morte] *')) {
       if (e.childElementCount || mortesVistas.has(e)) continue;
@@ -1670,6 +1645,7 @@
     }
   };
 
+  /* ===== BOSS ===== */
   // =====================================================================
   // BOSS (Doom Gauntlet)
   // =====================================================================
@@ -1708,6 +1684,7 @@
     return true;
   };
 
+  /* ===== CAÇA ===== */
   // =====================================================================
   // CAÇA EM GRUPO PÚBLICO (por nível)
   // =====================================================================
@@ -2135,6 +2112,7 @@
     else { falhas = 0; } // v5.9.6: sem caçada própria possível (ex.: bestiário vazio), volta a procurar grupo em vez de repetir a falha a cada 5 s
   };
 
+  /* ===== TICK (dono da aba) ===== */
   // =====================================================================
   // LOOP
   // =====================================================================
@@ -2149,6 +2127,7 @@
 
   let ocupado = false, timer = null, ocupadoDesde = 0, logAntes = '';
   let ultimaLeitura = 0, ultimoSup = 0, ultimoProgresso = Date.now(), ultimoTick = Date.now(), ultimaConexao = 0, tentativasConexao = 0;
+  /* ===== LEITURA DO JOGO (XP/h) ===== */
   // =====================================================================
   // XP/h: mede quanto de nível cada caçada rende (em % de nível por hora)
   // Lê o anel de XP do retrato (% do nível atual) + o nível; fecha um trecho a cada 30 min
@@ -2196,6 +2175,7 @@
     console.table(linhas); return linhas;
   };
 
+  /* ===== LEITURA DO JOGO (autochecagem) ===== */
   // =====================================================================
   // AUTOCHECAGEM: avisa (selo + log) se um elemento-chave do jogo sumiu — sinal de que o jogo mudou
   // =====================================================================
@@ -2213,6 +2193,7 @@
     return sumiram.length ? sumiram : null;
   };
 
+  /* ===== BOSS (personagem do boss e aviso de ticket) ===== */
   // Personagem do boss: o de maior nível QUE TENHA ENERGIA (o boss gasta energia).
   // O personagem atual é avaliado pela barra; os outros, pela marca de "zerado" (recupera em ~3 h).
   const personagemDoBoss = () => {
@@ -2268,6 +2249,7 @@
     if (outro) log(`boss das ${hh}h: ${outro.nome} (nível ${outro.nivel}, ${ticketsDF(outro.nome)}/5 tickets) poderia entrar; a regra do boss segue (maior nível com energia)`);
     return 'falta';
   };
+  /* ===== TICK (janelas do script e entrada do usuário) ===== */
   /* v5.9.12: janelas que o script abriu neste ciclo (NPCs, loja, coleta, equipamento, mochila, virtudes, guilda) são fechadas no fim; as que já estavam abertas ficam */
   const JANELAS_DO_SCRIPT = /npcs-gump|city-shop-gump|mina-gump|couro-gump|fazenda|lenhador|equipamento-gump|inventory-gump|virtude|guild|guilda|missao|bestiario|wiki/i;
   let janelasAntes = new Set();
@@ -2307,6 +2289,7 @@
       log(`${nm} entrou no grupo de ${ld} por você: mantenho (só saio se o grupo acabar, o líder parar, 2 mortes em 10 min ou para o boss)`);
     } catch {}
   };
+  /* ===== TICK ===== */
   const tick = async () => {
     if (encerrado) return; // v7.1: cópia substituída por outra mais nova
     ultimoTick = Date.now();
@@ -2581,6 +2564,7 @@
     finally { ocupado = false; try { fecharJanelasDoScript(janelasAntes); } catch {} }
   };
 
+  /* ===== TICK (selo, vigia e amostra do diário) ===== */
   let el = null, rapido = null;
   function badge(msg) {
     if (!document.body) return;
@@ -2658,6 +2642,7 @@
     try { resumoDiarioWebhook(); } catch { /* v7.3 */ } };
   TW.interval(amostrarDia, 60e3);
 
+  /* ===== AVISOS / WEBHOOK (diário em texto e aviso externo) ===== */
   /* v7.3 DIÁRIO EM TEXTO: __uoAuto.resumo(3) = últimos 3 dias, uma linha por dia e personagem (nível, min de caça, XP, mortes, virtudes reativadas, reposições, alertas) */
   const diaChave = (deslocDias = 0) => { const d = new Date(); d.setDate(d.getDate() - deslocDias); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const linhaChar = (n, c) => { const min = Math.round((c.min || 0) + (c.minManual || 0)), xp = (c.ganho || 0) + (c.ganhoManual || 0);
@@ -2706,6 +2691,7 @@
     enviarSemBloquear(`[uoAuto] resumo diário (${diaChave(1)})\n${resumoDiaTexto(diaChave(1), true)}`); return true;
   };
 
+  /* ===== API window.__uoAuto ===== */
   const api = {
     version: VERSAO, // v5.9.21: lia '5.9.17' fixo; v7.1: VERSAO (compara cópias duplicadas)
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
@@ -2724,7 +2710,7 @@
     async testarWebhook() { /* v7.3 */ const r = await enviarWebhook(`[uoAuto] teste do aviso externo (v ${VERSAO}) ${new Date().toLocaleString('pt-BR')}`); log(`webhook: teste ${r.ok ? (r.opaco ? 'enviado (sem confirmação: resposta bloqueada pelo CORS)' : 'enviado') : 'falhou: ' + r.erro}`); return r; },
     _virt: modo => manterVirtudes(modo), _cuidarVirt: () => cuidarVirtudes(nomePersonagem()), _marcarPend: (l, o) => marcarPendentes(l || VIRT_MORTE, Date.now(), o || 'teste'), _semProtecao: () => semProtecao(), _semSoloCaca: n => semSoloNaCaca(n || nomePersonagem()), _soloProibido: n => soloProibido(n || nomePersonagem()), _semGrupoSemSolo: n => semGrupoSemSolo(n || nomePersonagem()), // v7.7
     _consumo: sup => registrarConsumo(sup), _pisoReag: () => pisoReag(), _abaixoPiso: sup => reagAbaixoPiso(sup), _cuidarCaca: () => cuidarCaca(), _ocioso: v => { ociosoDesde = v; }, _disjuntor: d => disjuntorProprio(d), _cacaBoa: n => checarCacaBoa(n || nomePersonagem()),
-    _sessXP: v => { sessXP = v; }, _vigia: sd => vigia(sd), _progresso: v => { ultimoProgresso = v; }, _paradaLeg: () => motivoParadaLegitima(), _marcarParada: m => marcarParada(m), _energiaMinima: n => energiaMinima(n || nomePersonagem()), _outrosDisp: n => outrosDisponiveis(n || nomePersonagem()).map(c => c.nome), _descansando: () => descansando(), _trocar: () => trocarPersonagem(), _consertarVestir: (n, i, f) => consertarEVestir(n, i, f || ['armadura do peito']), _reparar: (a, b) => repararTudo(a, b), _mesmaPeca: (a, b) => mesmaPeca(a, b), _processarMorte: (n, m, l) => processarMorte(n, m, '1.000', 0, 0, true), _melhorCaca: n => melhorCaca(n), _avisarAlerta: m => avisarAlerta(m), _resumoDiario: f => resumoDiarioWebhook(f), _webhook: (t, ms) => enviarWebhook(t, ms), _motivoReab: (sup, e) => (precisaRepor(sup, e) ? motivoReab(e ? 'item essencial acabando: ' : 'fora do grupo: ') : null), _reabastecer: m => reabastecer(m), _diaContar: (n, c, k) => diaContar(n, c, k),
+    _sessXP: v => { sessXP = v; }, _vigia: sd => vigia(sd), _progresso: v => { ultimoProgresso = v; }, _paradaLeg: () => motivoParadaLegitima(), _marcarParada: m => marcarParada(m), _energiaMinima: n => energiaMinima(n || nomePersonagem()), _outrosDisp: n => outrosDisponiveis(n || nomePersonagem()).map(c => c.nome), _descansando: () => descansando(), _trocar: () => trocarPersonagem(), _consertarVestir: (n, i, f) => consertarEVestir(n, i, f || ['armadura do peito']), _reparar: (a, b) => repararTudo(a, b), _mesmaPeca: (a, b) => mesmaPeca(a, b), _processarMorte: (n, m, l) => processarMorte(n, m, '1.000', 0, 0, true), _avisarAlerta: m => avisarAlerta(m), _resumoDiario: f => resumoDiarioWebhook(f), _webhook: (t, ms) => enviarWebhook(t, ms), _motivoReab: (sup, e) => (precisaRepor(sup, e) ? motivoReab(e ? 'item essencial acabando: ' : 'fora do grupo: ') : null), _reabastecer: m => reabastecer(m), _diaContar: (n, c, k) => diaContar(n, c, k),
   };
   save();
   /* v7.1: uma cópia ANTIGA instalada junto (sem esta regra) chama stop() nesta e grava a dela em window.__uoAuto. A propriedade com setter recusa versão mais antiga:

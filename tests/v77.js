@@ -37,7 +37,7 @@ const morte=(min,solo=true,grupo=1)=>({t:Date.now()-min*60e3,fam:'Drake',monstro
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão, changelog, padrões, regras fixas ---------- */
   t('@version 7.7+ e constante interna igual (v7.8: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=7;})());
-  t('cabeçalho de changelog v7.7', /\/\* v7\.7 \(17\/12\): 1\) sem solo: cfg\.semSolo/.test(code));
+  t('cabeçalho de changelog v7.7 (v7.9: no CHANGELOG.md)', /\/\* v7\.7 \(17\/12\): 1\) sem solo: cfg\.semSolo/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   t('padrões: semSolo [Stornhad], disjSoloMortes 2, disjSoloMin 60, virtudesAdiar [Spirituality]', /semSolo: \['Stornhad'\],/.test(code) && /disjSoloMortes: 2,/.test(code) && /disjSoloMin: 60,/.test(code) && /virtudesAdiar: \['Spirituality'\]/.test(code));
   { const i=code.indexOf('/* v7.7 SEM SOLO'),j=code.indexOf('const abrirGrupoProprio'),tr=code.slice(i,j);
     t('código novo sem venda, descarte, banco ou distribuição de pontos', i>0&&j>i&&!/Mark as spare|Destroy|Sell|Bank|banco|vender|skill|stat\b|atribut/i.test(tr)); }

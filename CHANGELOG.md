@@ -1,0 +1,106 @@
+# CHANGELOG — UO Idle Auto (uoidle-auto.user.js)
+
+Histórico de mudanças do userscript, do mais recente para o mais antigo. Até a v7.8 este texto ficava no comentário do topo do script;
+na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
+espalhados pelo código continuam no script, junto do trecho que explicam.
+
+## v7.9 (18/12)
+
+Limpeza sem mudança de comportamento:
+- histórico de mudanças do cabeçalho movido para este CHANGELOG.md (texto integral, por versão); no script ficou um cabeçalho curto (o que faz, como instalar, metas, índice de seções);
+- banners de seção `/* ===== NOME ===== */` e índice de seções no topo, só como comentários (nenhuma função mudou de lugar; ordem de inicialização igual);
+- código morto removido (provado sem uso por grep no script e em tests/, por análise de escopo/alcance e pelo ESLint):
+  - chave duplicada `_melhorCaca: n => melhorCaca(n)` no objeto da API `window.__uoAuto` (a mesma chave aparecia duas vezes com o mesmo valor; a 2ª só sobrescrevia a 1ª com uma função idêntica — a chave `_melhorCaca` continua exposta);
+- nada mais foi removido: a análise não achou função, constante ou ramo sem uso. Chaves de cfg sem leitura no código (`loot`, `armaDoPersonagem`) foram mantidas de propósito (ficam no cfg salvo no navegador e em `__uoAuto.cfg`);
+- mesmas chaves de localStorage `uoAuto.*`, mesmos textos de log, mesma API `window.__uoAuto`.
+
+Sem venda, descarte, banco ou distribuição de pontos.
+
+## v7.8 (18/12)
+
+```text
+  /* v7.8 (18/12): 1) leitura do corpo: a v7.7 lia o nome da peça no PRIMEIRO tooltip visível da página (q('.item-tooltip')). O cliqueReal da v7.6 (vestir da mochila) passa o mouse
+        no item e nunca tirava (sem pointerleave/mouseleave): o tooltip velho ficava aberto e todos os slots do corpo saíam com o mesmo nome ('Ring'), gerando 'sem cajado' falso no Stornhad
+        (18/12 08:59). Agora: depois de cada cliqueReal/hover o script dispara pointerout/pointerleave/mouseout/mouseleave (sem clicar em nada) e espera o tooltip sumir; o nome vem do próprio slot
+        (aria-label/title/alt do item dentro dele) e o tooltip só vale se for novo (apareceu ou mudou depois do hover deste slot) e casar com o slot. Travas: leitura implausível (3+ slots com o
+        mesmo nome ou todos iguais) = 'leitura inválida do corpo' (1 log por ciclo, relida após 20 s, nunca vira ALERTA nem falta, campo leituraInvalida no snapshot); 3 min depois de vestir
+        a falta só vale com leitura válida e a peça fora da mochila; ALERTA de falta só com 2 leituras válidas seguidas, separadas por 20 s ou mais.
+     2) tickets do boss: ~60 min antes de cada boss (00, 04, 08, 12, 16, 20) confere os tickets do personagem do boss (leitura de tickets existente; painel do boss aberto no máx. 1x por boss,
+        só fora de ação crítica). Faltando: 'boss das hh: faltam tickets (n/5) em X; aviso antecipado', ALERTA no máx. 1x/h por conta, e registra outro personagem com 5/5 e nível mínimo.
+        A regra de quem entra no boss não mudou.
+     3) troca de personagem: alvo com falta de equipamento conhecida (últimas 6 h, não resolvida, leitura válida) é pulado ('troca: pulei X (falta de equipamento conhecida: peça)');
+        todos com falta = troca mesmo assim com log. Usa só dados gravados. Boss: regra atual, só registra o aviso.
+     Sem venda, descarte, banco ou distribuição de pontos. */
+```
+
+## v7.7 (17/12)
+
+```text
+  /* v7.7 (17/12): 1) sem solo: cfg.semSolo (padrão ['Stornhad']; migração só acrescenta a chave se não existir) = nunca abre caçada própria nem fica caçando com 1 pessoa (nem no grupo de 1 que
+        o próprio script abriu); grupo que cai para 1 = sai e procura. Sem grupo adequado: busca ampla extra (líder até 10 níveis mais baixo, +20 de penalidade, família fraca aceita; família evitada
+        por mortes, nivelProtecao e a regra 'sem virtudes só guilda/amigo com 3+' continuam), depois passa a vez a outro personagem livre com energia (intervaloTroca) e, sem outro, espera na cidade
+        reavaliando a cada 2 min ('sem grupo: X não caça sozinho; aguardando' 1x/10 min, ALERTA 1x/h; parada legítima para o vigia). Caçada/grupo escolhido por você não é mexido
+        (grupoUsuario; caçada própria começada com o script pausado e retomada conta como sua).
+     2) disjuntor de solo (todos): a morte guarda grupo (tamanho) e solo no mortes.hist; 2 mortes com ≤1 pessoa em 30 min = sem caçada própria por 60 min (mesmo fluxo do semSolo), ALERTA 1x/h.
+     3) custo da morte: com 2 mortes em 30 min, caça conservadora e sem grupo, a Spirituality (28.500 gp) fica adiada até entrar num grupo; Compassion segue sendo comprada na hora.
+        Regra antiga mantida: sem Compassion/Spirituality só entra em grupo de guilda/amigo/seu com 3+; no boss nada é adiado.
+     Sem venda, descarte, banco ou distribuição de pontos. */
+```
+
+## v7.6 (16/12)
+
+```text
+  /* v7.6 (16/12): 1) vestir da mochila: o clique simples no item da mochila não abre o menu do item no jogo real. Novo cliqueReal(el): pointerover, pointerenter, mouseover, mouseenter,
+        pointerdown, mousedown, pointerup, mouseup e click no centro do elemento; usado em todo clique em item/slot (mochila e boneco). Espera o menu (.item-bag-menu, flutuante) até 1,5 s
+        e clica só 'Equip'. Menu que não abre = 1 tentativa com contextmenu e depois 'sem menu: X' (NÃO dispara conserto); só 'sem botão Equip: X' com o menu aberto indica peça quebrada.
+        Mochila fechada/que não abriu é registrada à parte ('mochila fechada/não abriu'), nunca como 'não achei na mochila'. vis() aceita elemento flutuante (offsetParent null com tamanho na tela).
+     2) janelas: o fim do ciclo NÃO fecha nada com o script pausado (ou cópia encerrada) nem até 90 s depois de qualquer clique/tecla/rolagem real do usuário (event.isTrusted);
+        janela que surge logo depois de uma entrada real fica marcada como do usuário e nunca é fechada pelo script. Mantida a regra antiga (só fecha janela nova do ciclo, dos tipos do script)
+        por ser a mais simples e segura; document.hasFocus() não foi usado (a entrada real já cobre o usuário interagindo).
+     3) abrirMochila: mochila que já estava aberta sem o script abrir conta como do usuário e não é fechada.
+     Sem venda, descarte, banco ou distribuição de pontos. */
+```
+
+## v7.5 (16/12)
+
+```text
+  /* v7.5 (16/12): 1) conserto e vestir: falta real com as peças na mochila (ou sem botão Equip, peça com durabilidade 0) = 'Repair all' forçado no Ferreiro, Tailor e Carpenter e depois veste da mochila
+        (armadura, arma e por último o escudo, só com arma de uma mão); nomes casam ignorando prefixo de qualidade (exceptional…) e caixa. No máx. 1 ciclo a cada 20 min por personagem;
+        'Repair all' bloqueado = ALERTA 1x/h com o texto do botão. Sucesso libera o personagem na hora.
+     2) troca de personagem: descansando ou sem energia com outro personagem da rotação livre, tenta a troca a cada 3 min (não só quando a energia zera). 'already in the world':
+        registra o texto da tela uma vez, espera ~3 min e tenta o MESMO personagem (não volta para o que está sem energia); 3 falhas seguidas = ALERTA único.
+     3) energia mínima: sem nenhum outro personagem disponível na rotação, volta a caçar com cfg.energiaMinimaSozinho (15) min em vez de 60.
+     4) vigia: '15 min sem caçar' não recarrega em parada legítima (descanso, sem equipamento/conserto, todos bloqueados, pausa de morte, janela do boss, aguardando troca);
+        registra 'parada legítima (motivo) há N min' no máx. 1x/30 min. Travamento de verdade continua recarregando.
+     5) mortes: família evitada por 12 h já na 2ª morte em 12 h (cfg.mortesFamilia 2; só caçadas do script, nunca grupo seu); depois de sair de um grupo por 2 mortes em 10 min, sem grupo próprio nessa família por 60 min.
+     6) falta que passa de 60 min: ALERTA 1x/h e conserto+vestir a cada 30 min (a leitura segue a cada 10 min).
+     Sem venda, descarte, banco ou distribuição de pontos. */
+```
+
+## v7.4 (15/12)
+
+```text
+  /* v7.4 (15/12): 1) equipamento depois da morte: com morte há menos de cfg.equipAposMorteMin (8) min ou ainda fantasma, a falta não vale: registra uma vez 'aguardando devolução pós-morte', relê a cada 60 s
+        e não passa a vez (a Elentari ficou ~1h30 parada 2x em 15/12 por falso alarme 26 s depois da morte). Só depois de 8 min ainda faltando vira falta real.
+     2) falta real: reconfere a cada cfg.equipRecheckMin (10) min, tentando vestir da mochila a cada conferência; ALERTA no máx. 1 vez por hora por personagem e peça (webhook da v7.3 segue igual);
+        o personagem volta a poder ser escolhido 10 min depois (antes 2 h).
+     3) diagnóstico das peças sumidas (só leitura): 1 snapshot por episódio (no máx. 1 a cada 30 min) com o corpo, as peças de equipamento da mochila e se ela abriu, em uoAuto.snapEquip.<nome>.
+     Sem compra, venda ou descarte de equipamento. */
+```
+
+## v7.3 (15/12)
+
+```text
+  /* v7.3 (15/12): 1) virtudes: depois de cada morte/fantasma confere TODAS (Compassion, Spirituality, Honesty, Justice), compra só as desligadas; checagem periódica a cada 30 min no máximo, antes das rotinas que encerram o ciclo.
+     2) reagentes de mago: a taxa de consumo não cai com o estoque zerado (piso enquanto houve uso recente) e há um piso fixo por reagente (cfg.reagPiso, 200, reduzido pelo peso livre).
+     3) disjuntor de grupo próprio parado: diagnóstico da janela da caçada; 3 seguidos = ALERTA, família evitada 1 h, passa a vez e só grupos de outros por 30 min.
+     4) aviso externo opcional (cfg.webhookUrl, desligado): linhas ALERTA e resumo diário às 07:00 BRT; __uoAuto.testarWebhook().
+     5) log de até 6000 linhas (corta pela metade se o armazenamento encher), diário de 30 dias com mortes/alertas/virtudes/reposições, __uoAuto.resumo(dias). */
+```
+
+## v7.1
+
+```text
+  /* v7.1: script instalado duas vezes no Tampermonkey (as duas cópias rodam na mesma janela e 'ativo' saía 2x): a cópia de versão igual ou mais nova que já está ativa vence.
+     Esta cópia só substitui uma versão mais antiga; a antiga para (timers e o ciclo em andamento, pela marca 'encerrado'). */
+```
