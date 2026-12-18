@@ -19,7 +19,7 @@ const ligarVirt=(w,estado,custo=25000)=>{const d=w.document;w.compradas=[];let a
     if(ev.target.closest('.ativar')){w.compradas.push(atual);estado[atual]=true;d.querySelector(`[data-virtude="${atual.toLowerCase()}"]`).dataset.ativa='1';desenhar();}});};
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão / regras fixas ---------- */
-  t('@version 7.3+ e constante interna igual (v7.4: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=3;})());
+  t('@version 7.3+ e constante interna igual (v7.4: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+(\d+\.\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return a&&a===b&&+a>=7.3;})());
   t('@grant continua none', /\/\/ @grant\s+none\n/.test(code) && !/\/\/ @connect/.test(code.slice(0,code.indexOf('==/UserScript=='))) && !/GM_xmlhttpRequest\(/.test(code));
   t('cabeçalho de changelog v7.3 (v7.9: no CHANGELOG.md)', /\/\* v7\.3 \(15\/12\): 1\) virtudes/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const i=code.indexOf('await cuidarVirtudes(nome)'),j=code.indexOf('await tratarPesado(nome)) return; // v7.1'),k=code.indexOf("await cuidarEquipamento(nome)) return;"); /* v7.4: a rotina de equipamento virou cuidarEquipamento */ t('checagem de virtudes roda antes das rotinas que encerram o ciclo (pesado, equipamento)', i>0 && i<j && i<k); }
@@ -141,7 +141,7 @@ const ligarVirt=(w,estado,custo=25000)=>{const d=w.document;w.compradas=[];let a
   w.__uoAuto._log('linha comum sem alerta'); await new Promise(r=>setTimeout(r,20)); t('linha sem ALERTA: não envia', w.fetches.length===1);
   for(let i=0;i<30;i++) w.__uoAuto._log('ALERTA: diferente '+i); await new Promise(r=>setTimeout(r,50)); t('no máximo 20 envios por hora', w.fetches.length===20);
   w=mk({nome:'Stornhad'}); w.__uoAuto.set({webhookUrl:'https://api.telegram.org/botTOKEN/sendMessage',webhookTipo:'telegram',webhookChatId:'-100123'});
-  r=await w.__uoAuto.testarWebhook(); t('Telegram: chat_id e text no corpo (form), teste devolve ok', r.ok===true && w.fetches[0].o.body.get('chat_id')==='-100123' && /teste do aviso externo \(v 7\.\d+\)/.test(w.fetches[0].o.body.get('text')) && /webhook: teste enviado/.test(LOG(w)));
+  r=await w.__uoAuto.testarWebhook(); t('Telegram: chat_id e text no corpo (form), teste devolve ok', r.ok===true && w.fetches[0].o.body.get('chat_id')==='-100123' && /teste do aviso externo \(v \d+\.\d+\)/.test(w.fetches[0].o.body.get('text')) && /webhook: teste enviado/.test(LOG(w)));
   w=mk({nome:'Stornhad'}); w.__uoAuto.set({webhookUrl:'https://exemplo.org/hook',webhookTipo:'generico'}); await w.__uoAuto.testarWebhook();
   t('genérico: texto simples', typeof w.fetches[0].o.body==='string' && /text\/plain/.test(w.fetches[0].o.headers['Content-Type']));
   /* CORS: 1ª tentativa falha, no-cors sai sem confirmação */

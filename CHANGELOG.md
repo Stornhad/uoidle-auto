@@ -4,6 +4,27 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.0 (18/12)
+
+Correção de duas falhas encadeadas vistas na conta Free (log de 18/12 15:03–15:12, v7.9):
+- **leitura do corpo com rótulo de slot como nome de peça**: na Free o jogo escreve no aria-label/title de cada slot o rótulo GENÉRICO do tipo de slot em inglês ('Gloves', 'Left hand',
+  'Right hand', 'Ring', 'Helm', 'Chest', 'Pants', 'Necklace', 'Arms', 'Bracelet'), preenchido ou não. O `nomeDoSlot` da v7.8 só rejeitava rótulos em português e padrões 'slot/layer/vazio',
+  então aceitava 'Left hand' como nome da peça e descartava o tooltip certo ('Gnarled staff' não casava com 'Left hand'): 'MagoMerDin está sem cajado' falso e 'passo a vez'. Agora:
+  - rótulos genéricos de slot (inglês e português; comparação do texto inteiro, sem diferenciar maiúsculas) são rejeitados no slot e o nome vem do tooltip do slot (v7.6/v7.8, com a proteção
+    de tooltip velho). 'Leather gloves' ou 'Gnarled staff' continuam valendo. Rótulos que também podem ser nome real ('Ring', 'Robe', 'Boots'...) são rejeitados no slot, mas o tooltip 'Ring' vale;
+  - leitura em que mais da metade dos nomes são rótulos genéricos (com 2+ rótulos que nunca são nome de peça) = 'leitura inválida do corpo' (1 log por ciclo, relida após 20 s, sem falta nem ALERTA);
+    snapshots antigos assim não viram 'falta de equipamento conhecida'.
+- **passar a vez para personagem sem energia** (Elentari com 0h00 entrando a cada 3 min):
+  - energia conhecida por personagem (`uoAuto.energiaChars`, gravada a cada ciclo; recarga estimada igual à regra dos zerados, 60 min em 3 h; leitura de mais de 12 h não vale);
+  - falta de equipamento só passa a vez a quem tem energia ≥ `energiaMinimaVoltar` e não está travado; sem candidato válido FICA com o atual, sem caçar
+    ('X sem equipamento: nenhum outro personagem com energia para passar a vez; fico com X…', 1x/10 min); confere, veste, conserta e o ALERTA da falta real segue como antes;
+  - tela de personagens: candidato sem energia nunca é escolhido; se o atual está sem energia e o outro com energia só está travado por equipamento, entra o outro (reconfere no login)
+    em vez de voltar ao mesmo sem energia; todos sem energia = descanso de sempre;
+  - energia zerada sem nenhum outro com energia: descansa no atual (antes saía e voltava com o mesmo a cada 3 min quando ele não era o de maior nível).
+- registro: 'troca: não passo a vez para X (energia 0h00)' (máx. 1x/10 min por personagem).
+
+Mesmas chaves `uoAuto.*` (nova: `energiaChars`, `t.logSemEnergia`, `t.logFicoSemEquip.<nome>`), mesma API `window.__uoAuto`, mesmos textos de log. Sem venda, descarte, banco ou distribuição de pontos.
+
 ## v7.9 (18/12)
 
 Limpeza sem mudança de comportamento:
