@@ -24,7 +24,7 @@ const LOG=w=>(J(w,'log',[])||[]).join('\n');const N=(w,re)=>(LOG(w).match(re)||[
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão / regras fixas ---------- */
   t('@version 7.4+ e constante interna igual (v7.5: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=4;})());
-  t('cabeçalho de changelog v7.4', /\/\* v7\.4 \(15\/12\): 1\) equipamento depois da morte/.test(code));
+  t('cabeçalho de changelog v7.4 (v7.9: no CHANGELOG.md)', /\/\* v7\.4 \(15\/12\): 1\) equipamento depois da morte/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   t('padrões novos: equipAposMorteMin 8 e equipRecheckMin 10', /equipAposMorteMin: 8,/.test(code) && /equipRecheckMin: 10,/.test(code));
   t('nenhum texto "volto em ~2 h" para falta de equipamento', !/sem equipamento: passo a vez a outro personagem \(volto em ~2 h\)/.test(code));
   { const i=code.indexOf('const faltaReal'),j=code.indexOf('const cuidarEquipamento'),trecho=code.slice(i,code.indexOf('/* v5.7: trava simples'));

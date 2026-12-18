@@ -51,7 +51,7 @@ const pausa=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão e regras fixas ---------- */
   t('@version 7.6+ e constante interna igual (v7.7: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=6;})());
-  t('cabeçalho de changelog v7.6', /\/\* v7\.6 \(16\/12\): 1\) vestir da mochila/.test(code));
+  t('cabeçalho de changelog v7.6 (v7.9: no CHANGELOG.md)', /\/\* v7\.6 \(16\/12\): 1\) vestir da mochila/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   t('guard de cópia duplicada mantido', /outra cópia do script já está ativa/.test(code) && /cópia antiga do script/.test(code));
   { const i=code.indexOf('const cliqueReal'),j=code.indexOf('const q = s =>');const tr=code.slice(i,j);
     t('cliqueReal: 9 eventos na ordem, PointerEvent/MouseEvent, sem sleeps', i>0 && /'pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'/.test(tr) && !/sleep\(/.test(tr) && /pointerType: 'mouse'/.test(tr) && /isPrimary: true/.test(tr)); }

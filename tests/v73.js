@@ -21,7 +21,7 @@ const ligarVirt=(w,estado,custo=25000)=>{const d=w.document;w.compradas=[];let a
   /* ---------- 0) versão / regras fixas ---------- */
   t('@version 7.3+ e constante interna igual (v7.4: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=3;})());
   t('@grant continua none', /\/\/ @grant\s+none\n/.test(code) && !/\/\/ @connect/.test(code.slice(0,code.indexOf('==/UserScript=='))) && !/GM_xmlhttpRequest\(/.test(code));
-  t('cabeçalho de changelog v7.3', /\/\* v7\.3 \(15\/12\): 1\) virtudes/.test(code));
+  t('cabeçalho de changelog v7.3 (v7.9: no CHANGELOG.md)', /\/\* v7\.3 \(15\/12\): 1\) virtudes/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const i=code.indexOf('await cuidarVirtudes(nome)'),j=code.indexOf('await tratarPesado(nome)) return; // v7.1'),k=code.indexOf("await cuidarEquipamento(nome)) return;"); /* v7.4: a rotina de equipamento virou cuidarEquipamento */ t('checagem de virtudes roda antes das rotinas que encerram o ciclo (pesado, equipamento)', i>0 && i<j && i<k); }
 
   /* ---------- 1) virtudes ---------- */

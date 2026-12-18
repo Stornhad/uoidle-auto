@@ -37,7 +37,7 @@ const PROIBIDOS=/^(Mark as spare|Destroy|Sell on the Auction|Sell on the RMT)$/;
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão, padrões, migração, regras fixas ---------- */
   t('@version 7.5+ e constante interna igual (v7.6: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=5;})());
-  t('cabeçalho de changelog v7.5', /\/\* v7\.5 \(16\/12\): 1\) conserto e vestir/.test(code));
+  t('cabeçalho de changelog v7.5 (v7.9: no CHANGELOG.md)', /\/\* v7\.5 \(16\/12\): 1\) conserto e vestir/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   t('padrões: energiaMinimaSozinho 15, mortesFamilia 2, consertoVestirMin 20, consertoVestirLongoMin 30', /energiaMinimaSozinho: 15,/.test(code) && /mortesFamilia: 2,/.test(code) && /consertoVestirMin: 20,/.test(code) && /consertoVestirLongoMin: 30,/.test(code));
   { const w=mk({cfg:{mortesFamilia:3,energiaMinimaVoltar:60}}); t('migração mig75: mortesFamilia salvo 3 vira 2; resto da config mantido', w.__uoAuto.cfg.mortesFamilia===2 && w.__uoAuto.cfg.energiaMinimaVoltar===60 && w.__uoAuto.cfg.mig75===true); }
   { const w=mk({cfg:{mortesFamilia:4,mig75:true}}); t('migração não mexe em valor escolhido depois dela', w.__uoAuto.cfg.mortesFamilia===4); }
