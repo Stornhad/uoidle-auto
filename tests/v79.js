@@ -5,8 +5,8 @@ const chg=fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8');
 const API78=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v78.json'),'utf8')); // capturada da v7.8 (Object.keys(window.__uoAuto))
 let ok=0,f=0;const t=(n,c)=>{if(c){ok++;console.log('OK  '+n);}else{f++;console.log('FAIL '+n);}};
 /* 1) versão */
-t('@version 7.9', /^\/\/ @version\s+7\.9$/m.test(code));
-t("constante interna '7.9'", /GM_info\?\.script\?\.version\) \|\| '7\.9';/.test(code));
+t('@version 7.9+ (v8.0: aceita versões seguintes)', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1];return !!a&&+a>=7.9;})());
+t("constante interna igual à @version (v8.0: aceita versões seguintes)", (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b;})());
 /* 2) bloco ==UserScript== */
 const m=code.match(/^\/\/ ==UserScript==\n([\s\S]*?)\n\/\/ ==\/UserScript==\n/);
 t('bloco ==UserScript== no início do arquivo', !!m && code.startsWith('// ==UserScript=='));
@@ -18,7 +18,7 @@ t('sem @updateURL/@downloadURL', !meta.updateURL && !meta.downloadURL);
 const dom=new JSDOM('<body></body>',{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});
 dom.window.console.log=()=>{};dom.window.console.warn=()=>{};dom.window.eval(code);
 const u=dom.window.__uoAuto, keys=Object.keys(u).sort();
-t('__uoAuto.version === "7.9"', u.version==='7.9');
+t('__uoAuto.version 7.9+ (v8.0: aceita versões seguintes)', +u.version>=7.9);
 const falta=API78.filter(k=>!keys.includes(k)), novas=keys.filter(k=>!API78.includes(k));
 t('API expõe todas as '+API78.length+' chaves da v7.8'+(falta.length?' (faltam: '+falta.join(', ')+')':''), falta.length===0);
 t('API sem chaves novas'+(novas.length?' ('+novas.join(', ')+')':''), novas.length===0);
@@ -27,6 +27,6 @@ try{u.stop();}catch{}
 /* 4) cabeçalho curto e CHANGELOG */
 t('cabeçalho: link para o CHANGELOG.md e 3 metas', /CHANGELOG\.md/.test(code.slice(0,4000)) && /Metas: 1\)[\s\S]*2\)[\s\S]*3\)/.test(code.slice(0,4000)));
 t('histórico longo saiu do script', !/\/\* v7\.[1-8](?: \(\d+\/12\))?: /.test(code.slice(0,6000)));
-t('CHANGELOG com v7.9 primeiro e v7.8…v7.1 em ordem', (()=>{const v=[...chg.matchAll(/^## (v[\d.]+)/gm)].map(x=>x[1]);return v.join(',')==='v7.9,v7.8,v7.7,v7.6,v7.5,v7.4,v7.3,v7.1';})());
+t('CHANGELOG com v7.9…v7.1 em ordem (v8.0: versões novas antes)', (()=>{const v=[...chg.matchAll(/^## (v[\d.]+)/gm)].map(x=>x[1]);return v.join(',').endsWith('v7.9,v7.8,v7.7,v7.6,v7.5,v7.4,v7.3,v7.1') && v.every((x,i)=>i===0||+v[i-1].slice(1)>+x.slice(1));})());
 t('regras fixas no cabeçalho', /nunca vende, joga fora ou destrói itens; sem banco automático; nunca distribui pontos/.test(code));
 console.log(`${ok} ok, ${f} falhas`);process.exit(f?1:0);

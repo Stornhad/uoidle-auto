@@ -45,7 +45,7 @@ const BONS=CORPO.map(p=>p.nome);
 
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão e regras fixas ---------- */
-  t('@version 7.8+ e constante interna igual (v7.9: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+7\.(\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '7\.(\d+)';/)||[])[1];return a&&a===b&&+a>=8;})());
+  t('@version 7.8+ e constante interna igual (v7.9: aceita versões seguintes)', (()=>{const a=(code.match(/\/\/ @version\s+(\d+\.\d+)\n/)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return a&&a===b&&+a>=7.8;})());
   t('cabeçalho de changelog v7.8 (v7.9: no CHANGELOG.md)', /\/\* v7\.8 \(18\/12\): 1\) leitura do corpo/.test(code+'\n'+fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   t('guard de cópia duplicada mantido', /outra cópia do script já está ativa/.test(code) && /cópia antiga do script/.test(code));
   { const i=code.indexOf('/* v7.8: nome da peça lido do PRÓPRIO slot'),j=code.indexOf('const resumoEquip');const tr=code.slice(i,j);

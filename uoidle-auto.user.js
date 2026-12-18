@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      7.9
+// @version      8.0
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -25,7 +25,7 @@
        EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
        TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
        TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '7.9';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.0';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -550,7 +550,7 @@
     if (cacando()) await sairDaCacaEsperar();
     if (emGrupo() && !grupoDoUsuario()) await sairDoGrupo();
     const chars = LS.get('chars', []), zs = LS.get('zerados', {});
-    const livre = c => c.nome !== nome && !foraRotacao(c) && !(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !pesadoAtivo(c.nome)
+    const livre = c => c.nome !== nome && !foraRotacao(c) && !(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !semEnergiaParaVoltar(c.nome) && !pesadoAtivo(c.nome) // v8.0: energia conhecida
       && !semEquipAtivo(c.nome) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5); // v7.4: semEquip 10 min (antes 2 h)
     if (cfg.trocarPersonagem !== false && chars.length > 1 && chars.some(livre) && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
       log(`${nome} com a mochila pesada (${txt}): passo a vez a outro personagem (volto a testar em ~30 min)`);
@@ -917,9 +917,18 @@
   };
   // true = deve descansar (não caçar) por estar recuperando energia
   // Só descansa quem está parado: se já está caçando (ex.: comprou energia), segue até zerar
+  /* v8.0: ENERGIA CONHECIDA de cada personagem: última leitura na tela (energiaChars, gravada a cada ciclo) + recarga estimada igual à regra dos zerados (60 min em 3 h); leitura de
+     mais de 12 h não vale (desconhecida = como antes). Sem energia para voltar = zerado recente OU energia estimada abaixo de cfg.energiaMinimaVoltar. */
+  const RECARGA_POR_MIN = 1 / 3;
+  const registrarEnergia = (nome, min = energiaMin()) => { if (!nome || min == null) return; const m = LS.get('energiaChars', {}) || {}; m[nome] = { min, t: Date.now() }; LS.set('energiaChars', m); };
+  const energiaEstimada = nome => { const r = (LS.get('energiaChars', {}) || {})[nome]; if (!r || !(+r.t) || Date.now() - r.t > 12 * 36e5) return null; return Math.floor((+r.min || 0) + Math.max(0, Date.now() - r.t) / 60e3 * RECARGA_POR_MIN); };
+  const semEnergiaParaVoltar = nome => { const zs = LS.get('zerados', {}) || {}; if (zs[nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) return true; const e = energiaEstimada(nome); return e != null && e < (+cfg.energiaMinimaVoltar || 60); };
+  const hhmm = m => `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+  const textoEnergia = nome => { const e = energiaEstimada(nome); return e != null ? `energia ${hhmm(Math.max(0, e))}` : 'energia zerada'; };
+  const logSemEnergia = nome => { const m = LS.get('t.logSemEnergia', {}) || {}; if (Date.now() - (m[nome] || 0) < 10 * 60e3) return; m[nome] = Date.now(); LS.set('t.logSemEnergia', m); log(`troca: não passo a vez para ${nome} (${textoEnergia(nome)})`); };
   /* v7.5: outros personagens da rotação que podem jogar agora (energia: não zerado recente; fora da rotação, sem equipamento, mochila pesada ou parado não contam) */
   const outrosDisponiveis = (nome = nomePersonagem()) => { const zs = LS.get('zerados', {}) || {};
-    return (LS.get('chars', []) || []).filter(c => c && c.nome && c.nome !== nome && !foraRotacao(c) && !(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3)
+    return (LS.get('chars', []) || []).filter(c => c && c.nome && c.nome !== nome && !foraRotacao(c) && !(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !semEnergiaParaVoltar(c.nome) // v8.0
       && !semEquipAtivo(c.nome) && !pesadoAtivo(c.nome) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5) && !faltaConhecida(c.nome)); }; // v7.8: com falta de equipamento conhecida não conta como disponível (o atual segue com a energia mínima sozinho)
   /* v7.5: energia mínima para voltar a caçar: 60 com outro personagem disponível; sem nenhum, cfg.energiaMinimaSozinho (15). Personagem do boss com o boss perto segue com 60. */
   const energiaMinima = (nome = nomePersonagem()) => {
@@ -940,13 +949,16 @@
     if (pertoDoBossTp()) return; // v7.5: nada de troca entre hh:58 e hh:03
     const zerou = energiaZerada();
     const zerados = LS.get('zerados', {}); if (zerou && !(zerados[nome] > Date.now() - 36e5)) { zerados[nome] = Date.now(); LS.set('zerados', zerados); }
+    if (zerou) registrarEnergia(nome, 0); // v8.0
     const chars = LS.get('chars', []);
     if (chars.length < 2) { if (!trocarPersonagem.avisado) { log('energia zerada, mas só conheço 1 personagem nesta conta (dê F5 para o script ler a tela de personagens)'); trocarPersonagem.avisado = true; } return; }
     const ult = LS.get('ultimaTroca', 0); if (Date.now() - ult < (cfg.intervaloTroca || 3) * 60e3) return;
-    const recente = c => zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3;
+    const recente = c => zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3 || semEnergiaParaVoltar(c.nome); // v8.0: energia conhecida
     const outrosLivres = chars.filter(c => c.nome !== nome && !recente(c) && !foraRotacao(c));
     const maior = chars.slice().sort((a, b) => b.nivel - a.nivel)[0];
     if (!outrosLivres.length && maior.nome === nome) return; // todos zerados e já estou no de maior nível: descansa aqui
+    if (!outrosLivres.length && maior.nome !== nome && (recente(maior) || foraRotacao(maior))) { /* v8.0: nenhum outro com energia: descansa aqui (antes saía e voltava com o mesmo a cada 3 min) */
+      chars.filter(c => c.nome !== nome && !foraRotacao(c)).forEach(c => logSemEnergia(c.nome)); return; }
     if (!zerou && !outrosDisponiveis(nome).length) return; // v7.5: descansando: só troca se houver outro personagem livre
     LS.set('ultimaTroca', Date.now());
     await reabastecer('antes de trocar de personagem');
@@ -1024,17 +1036,25 @@
       else if (LS.get('escolher', false)) {
         // prefere quem não está zerado (ou o que zerou há mais tempo); empate -> maior nível
         const bloq = c => semEquipAtivo(c.nome) || LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5 || pesadoAtivo(c.nome); // v7.1: mochila pesada (30 min, depois testa de novo)
-        const livres = chars.filter(c => c.nome !== ativo && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !bloq(c) && !foraRotacao(c));
-        if (!livres.length && chars.find(c => c.nome === ativo && !bloq(c))) alvo = chars.find(c => c.nome === ativo);
+        /* v8.0: candidato com energia abaixo de cfg.energiaMinimaVoltar (zerado recente ou última leitura + recarga estimada) nunca é escolhido; o personagem sem energia não volta em ciclo */
+        const semEn = c => !!(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) || semEnergiaParaVoltar(c.nome);
+        for (const c of chars) if (c.nome !== ativo && !foraRotacao(c) && !bloq(c) && semEn(c)) logSemEnergia(c.nome);
+        const livres = chars.filter(c => c.nome !== ativo && !semEn(c) && !bloq(c) && !foraRotacao(c));
+        const ativoC = chars.find(c => c.nome === ativo), atualC = ativoC && !bloq(ativoC) ? ativoC : null, travadosComEnergia = chars.filter(c => c.nome !== ativo && !foraRotacao(c) && !semEn(c) && !pesadoAtivo(c.nome) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5)); // só travado por equipamento (reconfere no login)
+        if (!livres.length && atualC && (!semEn(atualC) || !travadosComEnergia.length)) alvo = atualC; // atual com energia, ou todos sem energia (descanso de sempre)
+        else if (!livres.length && travadosComEnergia.length && ativoC && semEn(ativoC)) { // v8.0: o atual está sem energia e os outros com energia estão travados (equipamento/parado/mochila): entra com quem tem energia e reconfere lá
+          const ts = c => Math.max(LS.get('semEquip.' + c.nome, 0), LS.get('parado.' + c.nome, 0), LS.get('pesado.' + c.nome, 0));
+          alvo = travadosComEnergia.slice().sort((a, b) => ts(a) - ts(b))[0]; if (ativo) logSemEnergia(ativo);
+          log(`troca: ${alvo.nome} tem energia (travado por equipamento: reconfiro no login); não volto para personagem sem energia`); }
         else if (!livres.length) { // todos travados: espera 5 min entre tentativas e testa quem foi travado há mais tempo
           if (Date.now() - LS.get('t.todosBloq', 0) < 300e3) { badge('todos os personagens sem equipamento, parados ou com a mochila pesada: aguardando 5 min'); return; }
           LS.set('t.todosBloq', Date.now()); const ts = c => Math.max(LS.get('semEquip.' + c.nome, 0), LS.get('parado.' + c.nome, 0), LS.get('pesado.' + c.nome, 0));
-          alvo = chars.filter(c => !foraRotacao(c)).sort((a, b) => ts(a) - ts(b))[0] || chars.find(c => c.nome === ativo) || chars[0]; // v6.5: o fallback 'todos travados' ignorava foraRotacao (o Hasheed entrou quando o MagoMerDin ficou sem arma e a Elentari estava sem energia)
+          alvo = chars.filter(c => !foraRotacao(c)).sort((a, b) => (semEn(a) - semEn(b)) || (ts(a) - ts(b)))[0] || chars.find(c => c.nome === ativo) || chars[0]; // v8.0: com energia primeiro // v6.5: o fallback 'todos travados' ignorava foraRotacao (o Hasheed entrou quando o MagoMerDin ficou sem arma e a Elentari estava sem energia)
         } else { /* v7.8: pula alvo com falta de equipamento conhecida (dados gravados, 6 h, leitura válida); o atual com energia fica; todos com falta = troca mesmo assim */
           const ordem = l => l.slice().sort((a, b) => cfg.rotacaoMenorNivel === false ? b.nivel - a.nivel : a.nivel - b.nivel); // // menor nível primeiro: sobe mais níveis por hora nos grupos fortes
           const bons = livres.filter(c => !faltaConhecida(c.nome));
           for (const c of livres) { const fc = faltaConhecida(c.nome); if (fc) log(`troca: pulei ${c.nome} (falta de equipamento conhecida: ${fc})`); }
-          const atual = bons.length ? null : chars.find(c => c.nome === ativo && !bloq(c) && !foraRotacao(c) && !(zerados[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !faltaConhecida(c.nome));
+          const atual = bons.length ? null : chars.find(c => c.nome === ativo && !bloq(c) && !foraRotacao(c) && !semEn(c) && !faltaConhecida(c.nome));
           if (bons.length) alvo = ordem(bons)[0];
           else if (atual) { alvo = atual; log(`troca: todos os candidatos com falta de equipamento conhecida; ${atual.nome} segue (tem energia)`); }
           else { alvo = ordem(livres)[0]; log(`trocando para ${alvo.nome} mesmo sem armadura (todos os candidatos com falta)`); }
@@ -1042,7 +1062,7 @@
       } else alvo = chars.find(c => c.nome === ativo && !foraRotacao(c)) || chars.filter(c => !foraRotacao(c)).sort((a, b) => (b.nivel || 0) - (a.nivel || 0))[0] || chars[0]; // v6.2: foraRotacao vale também para o último personagem no mundo (ZEROUno recém-criado voltava sempre)
     }
     /* v5.8.2: o jogo recusa a entrada se OUTRO personagem da conta já está no mundo (ex.: recém-criado ou caça offline). Lembra quem já foi tentado nos últimos 2 min e passa para o próximo, em vez de clicar sempre no mesmo. */
-    const zsE = LS.get('zerados', {}) || {}, comEnergia = c => !(zsE[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3); // v7.5: o desvio só vale para personagem com energia
+    const zsE = LS.get('zerados', {}) || {}, comEnergia = c => !(zsE[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !semEnergiaParaVoltar(c.nome); // v7.5: o desvio só vale para personagem com energia
     if (!retry) { const tm = LS.get('tentouMundo', { t: 0, lista: [] }); if (Date.now() - tm.t > 120e3) { tm.lista = []; LS.set('tentouMundo', tm); }
       if (tm.lista.includes(alvo.nome)) { const prox = chars.find(c => !tm.lista.includes(c.nome) && !foraRotacao(c) && comEnergia(c)); if (prox) alvo = prox; else { tm.lista = []; LS.set('tentouMundo', tm); } } }
     log(`entrando com ${alvo.nome || 'o personagem'}`); if (alvo.nome) { LS.set('t.equip.' + alvo.nome, 0); LS.set('t.equipProx.' + alvo.nome, 0); } // v7.4: confere no login
@@ -1164,11 +1184,21 @@
   const abrirBoneco = async () => { if (vis(q('[data-paperdoll-janela]'))) return true; await menuItem('(Character|Personagem)', '(Avatar|Equipment|Equipamento|Paperdoll)'); await sleep(600); return vis(q('[data-paperdoll-janela]')); };
   /* v7.8: nome da peça lido do PRÓPRIO slot (aria-label/title/alt/data-* do item dentro dele); rótulo genérico de slot (layer, slot, vazio, nome da camada) não vale */
   const RE_ROTULO_SLOT = /^(?:\d+|slot\b.*|.*\bslot|layer\b.*|camada\b.*|empty|vazio|drop.*)$/i;
+  /* v8.0: rótulo GENÉRICO do tipo de slot (o jogo escreve 'Gloves', 'Left hand', 'Helm'... no aria-label/title de qualquer slot, preenchido ou não). Só vale o texto INTEIRO
+     (sem diferenciar maiúsculas): 'Leather gloves' ou 'Gnarled staff' são nomes reais. ESTRITO = nunca é nome de peça; AMBÍGUO = também pode ser nome real ('Ring', 'Robe', 'Boots'):
+     no slot os dois são rejeitados (vale o tooltip); para julgar a leitura inteira só os estritos pesam. */
+  const normRotulo = v => String(v || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const ROTULOS_ESTRITOS = new Set(['gloves', 'left hand', 'right hand', 'hand', 'hands', 'one hand', 'two hand', 'two hands', 'two handed', 'main hand', 'off hand', 'helm', 'head', 'chest', 'torso', 'pants', 'legs',
+    'neck', 'arms', 'feet', 'waist', 'weapon', 'finger', 'wrist', 'ears', 'back', 'body', 'outer torso', 'inner torso', 'middle torso', 'outer legs', 'inner legs',
+    'luvas', 'mão esquerda', 'mão direita', 'mão', 'mãos', 'mão 1', 'mão 2', 'duas mãos', 'cabeça', 'peito', 'peitoral', 'calças', 'calça', 'pernas', 'pescoço', 'braços', 'pés', 'cintura', 'arma', 'dedo', 'pulso', 'orelhas', 'costas', 'corpo']);
+  const ROTULOS_AMBIGUOS = new Set(['ring', 'rings', 'helmet', 'tunic', 'necklace', 'sleeves', 'bracelet', 'boots', 'shoes', 'cloak', 'cape', 'shirt', 'apron', 'skirt', 'robe', 'shield', 'earrings', 'belt', 'talisman', 'gorget', 'sash', 'kilt',
+    'anel', 'anéis', 'elmo', 'capacete', 'túnica', 'colar', 'mangas', 'pulseira', 'botas', 'sapatos', 'capa', 'manto', 'camisa', 'avental', 'saia', 'escudo', 'brincos', 'cinto', 'talismã']);
+  const rotuloGenerico = v => { const k = normRotulo(v); return !k ? '' : ROTULOS_ESTRITOS.has(k) ? 'estrito' : ROTULOS_AMBIGUOS.has(k) ? 'ambiguo' : ''; };
   const nomeDoSlot = (el, alvo) => {
     const cands = [alvo, el.querySelector('[aria-label]'), el.querySelector('[title]'), el.querySelector('[data-item-nome], [data-nome]'), ...[...el.children], /filled/.test(String(el.className || '')) ? el : null];
     for (const c of cands) { if (!c || !c.getAttribute || c.closest('.item-tooltip')) continue;
       for (const a of ['aria-label', 'title', 'alt', 'data-item-nome', 'data-nome']) { const v = String(c.getAttribute(a) || '').split('\n')[0].trim();
-        if (v && !RE_ROTULO_SLOT.test(v) && !Object.values(CAMADAS).some(x => x.toLowerCase() === v.toLowerCase())) return v; } }
+        if (v && !RE_ROTULO_SLOT.test(v) && !rotuloGenerico(v) && !Object.values(CAMADAS).some(x => x.toLowerCase() === v.toLowerCase())) return v; } } // v8.0: rótulo genérico do slot = cai no tooltip
     return '';
   };
   /* v7.8: tooltip DESTE slot: o que está dentro dele, o apontado por aria-describedby, ou um tooltip global que apareceu/mudou depois do hover deste slot (nunca um velho) */
@@ -1185,6 +1215,9 @@
     const [top, n] = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
     if (n >= 3) return `${n} slots com o mesmo nome '${l.find(x => x.toLowerCase() === top)}'`;
     if (n === l.length) return `todos os nomes iguais ('${l[0]}')`;
+    /* v8.0: mais da metade dos nomes são rótulos genéricos do tipo de slot ('Gloves', 'Left hand', 'Helm'...), com 2+ estritos = o jogo deu o rótulo do slot, não o nome da peça */
+    const gen = l.filter(x => rotuloGenerico(x)), estr = gen.filter(x => rotuloGenerico(x) === 'estrito');
+    if (gen.length * 2 > l.length && estr.length >= 2) return `${gen.length} de ${l.length} nomes são rótulos genéricos de slot (${gen.slice(0, 6).join(', ')}${gen.length > 6 ? '…' : ''})`;
     return '';
   };
   let cicloN = 0, cicloLogInvalida = -1;
@@ -1495,7 +1528,12 @@
       if (st === 'falta') {
         LS.set('semEquip.' + nome, Date.now()); LS.set('faltaEquip.' + nome, Date.now()); LS.set('t.equipProx.' + nome, Date.now() + rc * 60e3); // v5.8.9: faltaEquip lembra por 12 h para não trocar para ele só por causa do boss
         if (cacando()) await sairDaCacaEsperar(); if (emGrupo()) await sairDoGrupo();
-        if (LS.get('chars', []).length > 1) { log(`${nome} sem equipamento: passo a vez a outro personagem (pode voltar a ser escolhido e reconferido em ~${rc} min)`); LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); }
+        /* v8.0: só passa a vez a quem tem energia (e não está travado); sem candidato válido FICA com este personagem (sem caçar; reconfere, veste/conserta e o ALERTA segue como antes) */
+        const outrosEq = (LS.get('chars', []) || []).filter(c => c && c.nome && c.nome !== nome && !foraRotacao(c));
+        const candEq = outrosEq.filter(c => !semEnergiaParaVoltar(c.nome) && !semEquipAtivo(c.nome) && !pesadoAtivo(c.nome) && !(LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5));
+        outrosEq.filter(c => semEnergiaParaVoltar(c.nome)).forEach(c => logSemEnergia(c.nome));
+        if (LS.get('chars', []).length > 1 && candEq.length) { log(`${nome} sem equipamento: passo a vez a outro personagem (pode voltar a ser escolhido e reconferido em ~${rc} min)`); LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); await sairDoPersonagem(); }
+        else if (outrosEq.length && Date.now() - LS.get('t.logFicoSemEquip.' + nome, 0) > 10 * 60e3) { LS.set('t.logFicoSemEquip.' + nome, Date.now()); log(`${nome} sem equipamento: nenhum outro personagem com energia para passar a vez; fico com ${nome} sem caçar (confiro, visto e conserto a cada ${rc} min)`); }
         return 'falta';
       }
       if (st === 'falha' && LS.get('semEquip.' + nome, 0) > Date.now() - 2 * 36e5) LS.set('t.equipProx.' + nome, Date.now() + rc * 60e3); // leitura falhou durante uma falta: tenta de novo no próximo intervalo
@@ -1965,7 +2003,7 @@
     LS.set('semProprio.' + nome, Date.now() + 30 * 60e3);
     log(`ALERTA: ${nome}: 3 grupos próprios parados seguidos${fam ? ` (${fam})` : ''}, sem XP: evito ${fam || 'a caçada'} por 1 h, só entro em grupo de outros por 30 min e passo a vez; janela da caçada: "${diag}"`);
     const chars = LS.get('chars', []), zs = LS.get('zerados', {});
-    const livre = x => x.nome !== nome && !foraRotacao(x) && !(zs[x.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !pesadoAtivo(x.nome) && !semEquipAtivo(x.nome) && !(LS.get('parado.' + x.nome, 0) > Date.now() - 3 * 36e5);
+    const livre = x => x.nome !== nome && !foraRotacao(x) && !(zs[x.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3) && !semEnergiaParaVoltar(x.nome) && !pesadoAtivo(x.nome) && !semEquipAtivo(x.nome) && !(LS.get('parado.' + x.nome, 0) > Date.now() - 3 * 36e5);
     if (cfg.trocarPersonagem !== false && chars.length > 1 && chars.some(livre) && !janelaBoss() && !grupoDoUsuario() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
       LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); try { if (cacando()) await sairDaCacaEsperar(); } catch (e) { if (estaPausado() || encerrado) throw e; } await sairDoPersonagem(); }
   };
@@ -2325,6 +2363,7 @@
       const nome = nomePersonagem(); if (nome) { LS.set('ativo', nome); registrarSessao(nome); if (LS.get('esperarVisivel', 0) || LS.get('carregPreso', null)) { if (q('.chrome-id-boss') && !/Placing .* in the world|Colocando .* no mundo/i.test(q('main')?.innerText || '')) { LS.set('esperarVisivel', 0); LS.set('carregPreso', null); } } }
       if (nome && Date.now() - LS.get('t.tickets', 0) > 60e3) { LS.set('t.tickets', Date.now()); try { lerTickets(); } catch {} }
       if (nome) { try { await avisoTicketsBoss(); } catch (e) { if (e && e.message === 'pausado') throw e; } } // v7.8: aviso de ticket ~60 min antes do boss
+      if (nome) { try { registrarEnergia(nome); } catch {} } // v8.0: energia conhecida por personagem (escolha da troca)
       if (nome && (LS.get('energiaLog', {}).n !== nome || Date.now() - LS.get('energiaLog', {}).t > 60 * 60e3) && energiaMin() != null) { LS.set('energiaLog', { n: nome, t: Date.now() }); log(`energia de ${nome}: ${Math.floor(energiaMin() / 60)}h${String(energiaMin() % 60).padStart(2, '0')}`); } // v5.9.18: para medir gasto e recarga
       { const nvAtual = nivelPersonagem(); if (nome && nvAtual) { const cs = LS.get('chars', []), c = cs.find(x => x.nome === nome); if (c && c.nivel !== nvAtual) { c.nivel = nvAtual; LS.set('chars', cs); } } } // v5.8: o ranking do boss usa o nível de agora, não o da última tela de personagens
       try { registrarXP(); const falta = autochecar(); if (falta) badge(`⚠ jogo mudou? faltando: ${falta.join(', ')}`); } catch (e) { /* medição nunca derruba o loop */ }
