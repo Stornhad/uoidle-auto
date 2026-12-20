@@ -1,0 +1,53 @@
+<!-- Telas reais lidas em 20/12/2026 00:3x (Free: MagoMerDin no grupo do SirTamoldir; VIP: Stornhad). Estrutura confirmada pela leitura da tela do jogo; estilos removidos.
+     data-party-onde, visto de quem olha: 'comigo' = na mesma area que eu | 'outra' = em outra area (classe is-longe) | 'cidade' = na cidade | 'caca' (no MEU cartao, .party-eu) = estou caçando.
+     Estados da area do cartao: .party-onde.party-onde-caca (.is-longe quando 'outra') e .party-onde.party-onde-cidade.
+     Ordem dos cartoes no jogo: lider primeiro (.is-lead, com estrela). -->
+
+<!-- CENARIO A (Free, MagoMerDin, eu = na CIDADE; lider em outra area; aparece o aviso 'is in another area' com Teleport/Stay) -->
+<div class="gump-frame" data-fixture="A">
+  <div class="gump-frame-header"><span class="gump-frame-title">PARTY</span></div>
+  <div class="gump-frame-body"><div class="party-body no-gump-drag"><section class="friends-section party-grupo">
+    <h3 class="friends-section-title"><span>Members</span><span class="friends-conta party-ocupacao">6/6</span></h3>
+    <div class="party-slots">
+      <div class="party-slot-card is-lead"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[DIE]</span>SirTamoldir<span class="party-estrela"> ★</span></strong><small><span class="classe-icone" title="Warrior" data-classe-icone="warrior"></span>Lv. 104<span class="party-energia" data-party-energia="94"> · Energy 11h 16min</span></small><span class="party-onde party-onde-caca is-longe" data-party-onde="outra">Island 2</span><span class="party-dps-linha">25.33 dps · 176.0k total</span></div>
+      <div class="party-slot-card"><strong class="friends-nome">Conde Eladrin</strong><small>Lv. 76</small><span class="party-onde party-onde-caca is-longe" data-party-onde="outra">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA]</span>Stornhad</strong><small><span class="classe-icone" title="Mage" data-classe-icone="mage"></span>Lv. 100</small><span class="party-onde party-onde-caca is-longe" data-party-onde="outra">Island 2</span></div>
+      <div class="party-slot-card party-eu"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA2]</span>MagoMerDin</strong><small><span class="classe-icone" title="Mage" data-classe-icone="mage"></span>Lv. 68<span class="party-penalidade uo-tip uo-tip-south" data-party-pen="10" data-tip="Level far below the highest one hunting together: earns 10% less XP and gold."> · −10% XP/gold</span><span class="party-energia" data-party-energia="96"> · Energy 11h 31min</span></small><span class="party-onde party-onde-cidade" data-party-onde="cidade">In town</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA2]</span>ZeMarreta</strong><small>Lv. 69</small><span class="party-onde party-onde-caca is-longe" data-party-onde="outra">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[GOD]</span>Aerie</strong><small>Lv. 80</small><span class="party-onde party-onde-caca is-longe" data-party-onde="outra">Island 2</span></div>
+    </div></section></div></div>
+</div>
+
+<!-- CENARIO B (Free, MagoMerDin, eu = CAÇANDO na mesma area do lider: teleporte funcionou) -->
+<div class="gump-frame" data-fixture="B">
+  <div class="gump-frame-header"><span class="gump-frame-title">PARTY</span></div>
+  <div class="gump-frame-body"><div class="party-body no-gump-drag"><section class="friends-section party-grupo">
+    <h3 class="friends-section-title"><span>Members</span><span class="friends-conta party-ocupacao">6/6</span></h3>
+    <div class="party-slots">
+      <div class="party-slot-card is-lead"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[DIE]</span>SirTamoldir<span class="party-estrela"> ★</span></strong><small><span class="classe-icone" title="Warrior" data-classe-icone="warrior"></span>Lv. 104</small><span class="party-onde party-onde-caca" data-party-onde="comigo">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome">Conde Eladrin</strong><small>Lv. 76</small><span class="party-onde party-onde-caca" data-party-onde="comigo">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA]</span>Stornhad</strong><small>Lv. 100</small><span class="party-onde party-onde-caca" data-party-onde="comigo">Island 2</span></div>
+      <div class="party-slot-card party-eu"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA2]</span>MagoMerDin</strong><small><span class="classe-icone" title="Mage" data-classe-icone="mage"></span>Lv. 68</small><span class="party-onde party-onde-caca" data-party-onde="caca">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA2]</span>ZeMarreta</strong><small>Lv. 69</small><span class="party-onde party-onde-caca" data-party-onde="comigo">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[GOD]</span>Aerie</strong><small>Lv. 80</small><span class="party-onde party-onde-caca" data-party-onde="comigo">Island 2</span></div>
+    </div></section></div></div>
+</div>
+
+<!-- CENARIO C (VIP, Stornhad = eu CAÇANDO; MagoMerDin na CIDADE vista de fora) -->
+<div class="gump-frame" data-fixture="C">
+  <div class="gump-frame-header"><span class="gump-frame-title">PARTY</span></div>
+  <div class="gump-frame-body"><div class="party-body no-gump-drag"><section class="friends-section party-grupo">
+    <h3 class="friends-section-title"><span>Members</span><span class="friends-conta party-ocupacao">6/6</span></h3>
+    <div class="party-slots">
+      <div class="party-slot-card is-lead"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[DIE]</span>SirTamoldir<span class="party-estrela"> ★</span></strong><small>Lv. 104</small><span class="party-onde party-onde-caca" data-party-onde="comigo">Island 2</span></div>
+      <div class="party-slot-card party-eu"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA]</span>Stornhad</strong><small>Lv. 100</small><span class="party-onde party-onde-caca" data-party-onde="caca">Island 2</span></div>
+      <div class="party-slot-card"><strong class="friends-nome"><span class="party-tag-guilda" data-party-tag="true">[SA2]</span>MagoMerDin</strong><small>Lv. 68</small><span class="party-onde party-onde-cidade" data-party-onde="cidade">In town</span></div>
+    </div></section></div></div>
+</div>
+
+<!-- AVISO DE TELEPORTE (texto lido; estrutura dos botoes nao inspecionada, o script ja o acha pelo texto do botao: Teleport/Stay).
+     Aparece dentro da janela HUNT e tambem dentro da janela 'Test build'. -->
+<div class="gump-frame" data-fixture="PROMPT"><div class="gump-frame-body"><div>SirTamoldir is in another area. Teleport to the same instance?</div><button>Teleport</button><button>Stay</button></div></div>
+
+<!-- JANELA HUNT (aba NEW HUNT) - lista de monstros: 'Nome ★ Area' (ex.: Troll ★ Destard (Giants); Drake ★ Destard; Gargoyle ★ Khaldun (Gargoyle); Minotaur ★ Island 2 (Minotaur)) -->
+<!-- JANELA 'Hunt Session' (pequena): 'Leave Hunt Session Hunting bot × XP 251.9k/h 147.6k gp/h Level in 57m 20s' -->
