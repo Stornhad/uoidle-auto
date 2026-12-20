@@ -7,6 +7,7 @@ const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8
 const FIX=fs.readFileSync(path.join(__dirname,'fixtures','party-cards.html'),'utf8');
 const API78=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v78.json'),'utf8'));
 const API81=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v81.json'),'utf8'));
+const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8')); // v8.2
 /* cenários do fixture (telas reais lidas em 20/12): A (eu na cidade, líder em outra área), B (eu caçando com o líder), C (VIP), PROMPT (aviso de teleporte) */
 const cen=(()=>{const d=new JSDOM(FIX).window.document;const o={};for(const e of d.querySelectorAll('[data-fixture]'))o[e.getAttribute('data-fixture')]=e.outerHTML;return o;})();
 const SEMENTE=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','hunts-jogo.json'),'utf8')).vetoCacadaPropriaSemente;
@@ -44,12 +45,13 @@ const comBest=(extra)=>w=>{w.localStorage.setItem('uoAuto.bestiario',JSON.string
 
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão, API e regras fixas ---------- */
-  t('@version 8.1 e constante interna 8.1', /^\/\/ @version\s+8\.1$/m.test(code) && /GM_info\?\.script\?\.version\) \|\| '8\.1';/.test(code));
-  t('CHANGELOG com v8.1 no topo', /^## (v[\d.]+)/m.exec(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8'))[1]==='v8.1');
+  /* v8.2: aceita versões seguintes (mesmo padrão do tests/v79.js) */
+  t('@version 8.1+ e constante interna igual', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return a&&a===b&&+a>=8.1;})());
+  t('CHANGELOG com v8.1 (v8.2: versões novas antes)', /^## v8\.1 \(20\/12\)/m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const w=mk();const u=w.__uoAuto,keys=Object.keys(u);
-    t('__uoAuto.version 8.1', u.version==='8.1');
+    t('__uoAuto.version 8.1+', +u.version>=8.1);
     t('API antiga intacta (todas as chaves de tests/api-v78.json)', API78.every(k=>keys.includes(k)));
-    t('API = tests/api-v81.json (chaves novas: resumoMortes, saude...)', keys.slice().sort().join()===API81.slice().sort().join() && ['resumoMortes','saude'].every(k=>typeof u[k]==='function'));
+    t('API contém tests/api-v81.json (chaves novas: resumoMortes, saude...; v8.2: as seguintes estão em tests/api-v82.json)', API81.every(k=>keys.includes(k)) && keys.every(k=>API81.includes(k)||API82.includes(k)) && ['resumoMortes','saude'].every(k=>typeof u[k]==='function'));
     t('padrões: modoObservacao, tpValidar, vetoCacadaPropria.ativo, vetoAprendeMorte, perfisAtivo, sentinelas ligados; pausaPosMorteMin 2', u.cfg.modoObservacao===true&&u.cfg.tpValidar===true&&u.cfg.vetoCacadaPropria.ativo===true&&u.cfg.vetoAprendeMorte===true&&u.cfg.perfisAtivo===true&&u.cfg.sentinelas===true&&u.cfg.pausaPosMorteMin===2);
     const sem=[...SEMENTE.dragoes,...SEMENTE.lancadores,...SEMENTE.gargoyles];
     t('semente do veto = fixture (dragões + lançadores + gargoyles), sem Terathan', sem.every(x=>u.cfg.vetoCacadaPropria.familias.includes(x)) && !u.cfg.vetoCacadaPropria.familias.some(x=>/terathan/i.test(x)));
