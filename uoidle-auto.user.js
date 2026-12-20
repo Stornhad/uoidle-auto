@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      8.1
+// @version      8.2
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -20,13 +20,14 @@
      Regras fixas: nunca vende, joga fora ou destrói itens; sem banco automático; nunca distribui pontos de skill/stat/atributo.
      Console: window.__uoAuto (version, set, pausar, retomar, resumo, resumoHoras, resumoMortes, saude, testarWebhook, tick, simularMorte, lerMortes, lerEquipamento...).
      v8.1: regras de caçada própria (veto, perfis, pausa pós-morte, aprendizado por morte) em MODO OBSERVAÇÃO por padrão: __uoAuto.set({ modoObservacao: false }) liga.
+     v8.2: exceção 'Terathan easy' (mago/arqueiro sem grupo abre caçada própria pública só de Terathan easy; mesma chave do modo observação) e reavaliação imediata ao recuperar a proteção.
      Índice de seções (banners "===== NOME =====" ao longo do arquivo, na ordem em que aparecem):
        CONFIGURAÇÃO · LEITURA DO JOGO (bestiário e XP esperado) · UTILITÁRIOS · LEITURA DO JOGO (janelas e menus) · REPARO / REABASTECIMENTO ·
        ROTINAS (correio, diária, Prey) · LEITURA DO JOGO (guilda) · TROCA DE PERSONAGEM · LEITURA DO JOGO (wiki) · MORTE E PROMPTS ·
        EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
        TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
        TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.1';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.2';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -126,6 +127,11 @@
     perfis: {},             // v8.1 R4: { Nome: { papel: 'tank'|'mago'|'arqueiro'|'boss', podeSolo: bool, veto: [...], aceitaGrupoDesconhecido: bool } }; sem perfil = inferido pela classe
     pausaPosMorteMin: 2,    // v8.1 R5: sem NOVA caçada própria por N min depois de morrer (0 desliga; não soma com a pausa de 2 min existente)
     sentinelas: true,       // v8.1 R7: confere 1x/min se as leituras essenciais existem; falha por 3+ min = ALERTA (1x/h por item)
+    /* v8.2 R10: quem não caça sozinho (perfil mago/arqueiro ou cfg.semSolo) e não achou grupo público adequado pode abrir caçada própria PÚBLICA só de Terathan na dificuldade easy
+       (age com modoObservacao false; observando, só '[obs] teria aberto ...'). personagens = papéis (mago/arqueiro) ou nomes; suporte = quem dá prioridade ao grupo de fallback;
+       esperaSuporteMin = minutos sozinho na caçada de fallback antes do fluxo antigo (sair e procurar grupo); margemNivel: rec da caçada <= nível + N */
+    fallbackTerathan: { ativo: true, personagens: ['mago', 'arqueiro'], dif: 'easy', familia: 'terathan', esperaSuporteMin: 10, margemNivel: 5, suporte: ['ZeMarreta', 'ZERO'] },
+    reavaliaAoProteger: true, // v8.2 R11: virtudes confirmadas depois de 'sem grupo' por falta de proteção = reavalia os grupos no próximo ciclo (não espera os 2 min)
   };
   let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
@@ -1395,6 +1401,7 @@
     p.tent = (p.tent || 0) + 1;
     const r = await manterVirtudes(p.todas ? 'pos-morte' : true); // v7.3: depois da morte confere todas (Compassion, Spirituality, Honesty, Justice), comprando só as desligadas
     if (p.todas && r.lidas) { p.todas = false; LS.set('t.virtudes.' + nome, Date.now()); LS.set('virtTodas.' + nome, Date.now()); } // painel lido: as outras ficam com a checagem periódica
+    const tinhaPend = p.lista.length > 0; // v8.2 R11
     p.lista = p.lista.filter(v => !r.ok.includes(v));
     p.semOuro = r.semOuro || 0;
     const espera = p.tent < ESPERAS_VIRT.length ? (p.desde + ESPERAS_VIRT[p.tent] * 60e3) : agora + 10 * 60e3;
@@ -1403,6 +1410,7 @@
     const falhas = Object.entries(r.falha).map(([k, v]) => `${k} falhou (${v})`);
     log(`virtudes pós-morte (tentativa ${p.tent}): ${[...r.ok.map(v => v + ' ok'), ...falhas].join(', ') || 'nada a fazer'}${p.lista.length || p.todas ? `; próxima em ${Math.round((p.prox - agora) / 60e3)} min${p.semOuro ? ` ou quando o ouro chegar a ${p.semOuro}` : ''}` : '; protegido de novo'}`);
     if (p.lista.length && p.tent === 3) log(`ALERTA: ${nome} sem ${p.lista.join(' e ')} depois de 3 tentativas: caçando em modo conservador`);
+    if (tinhaPend && !p.lista.length) protegidoDeNovo(nome); // v8.2 R11: pendência zerada depois de 'sem grupo' por falta de proteção: reavalia já
     return true;
   };
   const cuidarVirtudes = async nome => {
@@ -1846,7 +1854,8 @@
       const pen = +(c.querySelector('[data-lfg-pen]')?.getAttribute('data-lfg-pen') || 0) || 0;
       const soGuildaOutra = !!tagCard && tagCard !== guilda().tag;
       xph *= Math.max(0, 1 - pen / 100);
-      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado, custo, nivLider, classeLider, forteAmigo: forteAmigo && pen <= 10, fora, pen, soGuildaOutra };
+      const fbMeu = meu && fbEhSuporte() && fbGrupoDoMeu({ lider, n, fam, monstro, dif, classeLider }); // v8.2 R10: grupo de fallback (Terathan easy) de um personagem meu: prioridade para ZeMarreta/ZERO
+      return { lider, n, lim, dif, monstro, fam, rec, botao, amigo, daGuilda, missao, meu, offline, xph, usuario, herdado, custo, nivLider, classeLider, forteAmigo: forteAmigo && pen <= 10, fora, pen, soGuildaOutra, fbMeu };
   };
   /* v6.6: o filtro 'Apenas ativas' (Only active) da lista de grupos: líder em 'farm offline' não caça de verdade. Liga uma vez por tela; o jogo recarrega as cartas. */
   const soAtivas = async () => {
@@ -1868,7 +1877,7 @@
       .filter(x => x.meu || x.n >= 2 || !soloEvita(x.fam, x.dif, slug(x.monstro || ''))) // v5.9: grupo de 2 (o líder + eu) é caçada solo: sem elementais nem magos
       .filter(x => !x.offline)
       .filter(x => !x.fora && !x.soGuildaOutra) // v5.9.26: fora da faixa de nível do líder / grupo só de outra guilda: o jogo não deixa pedir
-      .filter(x => x.usuario || (x.pen || 0) <= (x.meu ? (cfg.penMaxMeu ?? 10) : (cfg.penMaxGrupo ?? 40)) + (amplo === 2 ? 20 : 0)) // v7.7: sem solo aceita até +20 pontos de penalidade (menos XP, mas em grupo) // v5.9.27: grupo de personagem seu também respeita a penalidade (ZERO 30 com a Elentari 71 = −40%) // v5.9.26: penalidade alta (ex.: ZERO 30 no grupo de um 87 = −60%)
+      .filter(x => x.usuario || x.fbMeu /* v8.2 R10: o suporte acompanha o mago mesmo com penalidade de XP */ || (x.pen || 0) <= (x.meu ? (cfg.penMaxMeu ?? 10) : (cfg.penMaxGrupo ?? 40)) + (amplo === 2 ? 20 : 0)) // v7.7: sem solo aceita até +20 pontos de penalidade (menos XP, mas em grupo) // v5.9.27: grupo de personagem seu também respeita a penalidade (ZERO 30 com a Elentari 71 = −40%) // v5.9.26: penalidade alta (ex.: ZERO 30 no grupo de um 87 = −60%)
       .filter(x => x.meu || amplo === 2 || !(LS.get('famFraca.' + nomePersonagem(), {})[familiaDoMonstro(x.monstro)] > Date.now() - 60 * 60e3)) // v7.7: sem solo, família fraca ainda vale mais que ficar parado // v5.8.22: família que rendeu pouco na última hora
       .filter(x => !semProtecao() || (x.amigo && x.n >= 3)) // v5.8.20: sem as virtudes, só grupo da guilda/amigo/meu com 3+
       .filter(x => !cfg.cacaFixa?.monstro || slug(x.monstro || '') === slug(cfg.cacaFixa.monstro))
@@ -1906,8 +1915,8 @@
   /* v6.1: escolhido por você > herdado > MAIOR XP ESPERADO (com penalidade e medição; meus +25%, guilda/amigo +10%) > meus > amigo forte > 3+ > mais gente > mais difícil */
   const pesoGrupo = x => x.meu ? (cfg.bonusMeu ?? 1.25) : x.amigo ? (cfg.bonusGuilda ?? 1.1) : 1; // v6.1
   const ordemGrupos = (a, b) => cfg.prioridadeXP === false
-    ? (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
-    : (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * pesoGrupo(b)) - faixaXP(a.xph * pesoGrupo(a))) || (b.meu - a.meu) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = bônus no XP esperado (v5.9.26: +10%), não prioridade absoluta
+    ? (!!b.fbMeu - !!a.fbMeu) || (b.meu - a.meu) || (b.amigo - a.amigo) || (b.missao - a.missao) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n
+    : (!!b.usuario - !!a.usuario) || (!!b.herdado - !!a.herdado) || (!!b.fbMeu - !!a.fbMeu) /* v8.2 R10 */ || (missoesPendentes() ? (b.missao - a.missao) : 0) || (faixaXP(b.xph * pesoGrupo(b)) - faixaXP(a.xph * pesoGrupo(a))) || (b.meu - a.meu) || (!!b.forteAmigo - !!a.forteAmigo) || ((b.n >= 3) - (a.n >= 3)) || (b.missao - a.missao) || (b.amigo - a.amigo) || (Math.min(b.n, 4) - Math.min(a.n, 4)) || ((b.rec ?? 0) - (a.rec ?? 0)) || b.n - a.n; // v5.9.3: guilda/amigo = bônus no XP esperado (v5.9.26: +10%), não prioridade absoluta
   /* v5.8.22: a lista de grupos públicos tem páginas (8 por vez). Percorre todas, escolhe o melhor e volta à página dele. */
   const pagBtns = () => [...(q('[data-hunt-lfg-paginas]')?.querySelectorAll('button') || [])];
   const irPrimeiraPagina = async () => { for (let i = 0; i < 20; i++) { const b = pagBtns()[0]; if (!b || b.disabled) return; b.click(); await sleep(250); } };
@@ -2075,6 +2084,7 @@
     { const r = pausaPosMorteRestante(nome); if (r > 0) { const msg = `${nome} morreu há ${Math.max(0, Math.round((Date.now() - LS.get('t.ultimaMorte.' + nome, 0)) / 60e3))} min: sem nova caçada própria por ${+cfg.pausaPosMorteMin} min`;
       if (agir) { logObs('pausaMorte.' + nome, `pausa pós-morte: ${msg}`); return false; } logObs('obsPausa.' + nome, `[obs] teria esperado: ${msg}`); } }
     if (!agir && perfilSemSoloBase(nome) && !comGrupo) logObs('obsPerfil.' + nome, `[obs] teria esperado: ${nome} (perfil ${perfilDe(nome).papel}) não abre caçada própria; procuraria grupo, passaria a vez ou esperaria`);
+    if (!agir && perfilSemSoloBase(nome) && !comGrupo) { const fb = avaliarFallback(nivel, nome); if (fb.alvo) logObs('obsFallback.' + nome, `[obs] teria aberto Terathan easy (fallback): ${nome}, ${fbRotulo(fb.alvo)} / ${fb.alvo.dif} (rec ${fb.alvo.rec}); mantenho o fluxo antigo`); } // v8.2 R10
     const livre = melhorCaca(nivel, true); // o que seria escolhido sem as regras novas
     if (livre && !livre.fixa) {
       const v = motivoVeto(livre.fam, livre.card, livre.dif, nome), tp = tetoPerfil(nivel, nome), acimaTeto = livre.rec != null && livre.rec > tp;
@@ -2091,8 +2101,10 @@
   const semSoloNaCaca = async nome => {
     const sozinho = () => !(tamanhoGrupo() > 1 || (emGrupo() && !souLider()));
     if (!nome || !cacando() || !soloProibido(nome) || cacaSoloDoUsuario(nome) || noBoss || !sozinho()) return false;
+    if (fbEsperandoSuporte(nome)) return false; /* v8.2 R10: caçada de fallback (Terathan easy) aberta há menos de esperaSuporteMin: fica sozinho esperando o suporte */
     if (!q('.party-slot-card')) { try { await abrirGrupo(); } catch (e) { if (estaPausado() || encerrado) throw e; } if (!sozinho()) return false; } // janela do grupo fechada: confere antes de sair
-    log(`${nome} não caça sozinho${motivoSemSolo(nome)}: caçada com ${Math.max(1, tamanhoGrupo())} pessoa: saindo para procurar grupo`);
+    { const cs = LS.get('cacaDoScript', {}); /* v8.2 R10: fim da espera do suporte na caçada de fallback */
+      log(`${nome} não caça sozinho${motivoSemSolo(nome)}: caçada com ${Math.max(1, tamanhoGrupo())} pessoa: saindo para procurar grupo${cs.fallback && cs.nome === nome ? ` (fallback Terathan: ninguém entrou em ${+fbCfg().esperaSuporteMin || 0} min)` : ''}`); }
     falhas = 0; LS.set('semSoloProx.' + nome, 0); await sairDaCacaEsperar(); if (emGrupo() && !grupoDoUsuario()) await sairDoGrupo(); return true;
   };
   /* sem grupo adequado e solo proibido: passa a vez a outro personagem livre com energia; sem outro, espera na cidade (log 1x/10 min, ALERTA 1x/h) */
@@ -2108,6 +2120,62 @@
       log(`${alerta ? 'ALERTA: ' : ''}sem grupo: ${nome} não caça sozinho${motivoSemSolo(nome)}; aguardando${outros.length ? ' (troca de personagem em ' + (cfg.intervaloTroca || 3) + ' min)' : ' (nenhum outro personagem com energia)'}; reavalio a cada 2 min`); }
     badge(`sem grupo: ${nome} não caça sozinho; aguardando`); return 'espera';
   };
+  /* ===== v8.2 FALLBACK 'TERATHAN EASY' (R10) =====
+     Pedido do usuário (20/12): sem hunt boa, mago/arqueiro que não caça sozinho pode abrir uma Terathan easy (aguenta sozinho, melhor ainda com ZeMarreta/ZERO junto).
+     No ponto do 'nenhum grupo público adequado' (antes do semGrupoSemSolo), abre caçada própria PÚBLICA só da família Terathan na dificuldade easy, se: personagem elegível
+     (papel/nome em cfg.fallbackTerathan.personagens), sem veto (R2 lista, R3 aprendido por morte, R2 b spawn já visto), rec <= nível + margemNivel (também a ficha do jogo, se lida),
+     fora da pausa pós-morte (R5), do disjuntor de solo (v7.7), do disjuntor de grupo próprio (v7.3) e da família evitada por mortes (v7.5). Na janela, ANTES de confirmar, criatura
+     vetada nascendo = não abre (marca por 12 h como o R2 b) e segue o fluxo antigo. Modo observação: só '[obs] teria aberto Terathan easy (fallback)'. */
+  const fbCfg = () => { const v = cfg.fallbackTerathan; if (v === false) return { ...DEFAULTS.fallbackTerathan, ativo: false }; const o = { ...DEFAULTS.fallbackTerathan, ...(v && typeof v === 'object' ? v : {}) }; if (v === true) o.ativo = true; return o; };
+  const fbDif = () => { const d = String(fbCfg().dif || 'easy'); return DIFS.includes(d) ? d : (difDeTexto(d) || 'facil'); };
+  const fbElegivel = nome => { const l = (Array.isArray(fbCfg().personagens) ? fbCfg().personagens : []).map(x => String(x).trim().toLowerCase()), p = perfilDe(nome).papel;
+    return !!nome && (l.includes(String(nome).trim().toLowerCase()) || (!!p && l.includes(p))); };
+  const fbEhSuporte = (nome = nomePersonagem()) => !!nome && (Array.isArray(fbCfg().suporte) ? fbCfg().suporte : []).some(n => String(n).trim().toLowerCase() === String(nome).trim().toLowerCase());
+  /* grupo público (card da lista) que parece fallback de um personagem meu: líder meu (não eu), sozinho, Terathan na dificuldade do fallback, líder mago/arqueiro (ou classe não lida) */
+  const fbGrupoDoMeu = x => { const c = fbCfg(), fm = String(c.familia || 'terathan').toLowerCase(); if (c.ativo === false || !x || !x.lider || x.lider === nomePersonagem() || !ehMeu(x.lider) || (x.n || 0) > 1) return false;
+    if (!(String(x.fam || '').toLowerCase().includes(fm) || String(x.monstro || '').toLowerCase().includes(fm))) return false; if (x.dif && x.dif !== fbDif()) return false;
+    const cl = String(x.classeLider || '').toLowerCase(); return !cl || /mage|mago|ranger|archer|arqueiro/.test(cl); };
+  /* avaliação (sem efeito no jogo): { alvo, motivo } */
+  const avaliarFallback = (nivel, nome = nomePersonagem()) => {
+    const c = fbCfg(), dif = fbDif(), fm = String(c.familia || 'terathan').toLowerCase(), margem = Number.isFinite(+c.margemNivel) ? +c.margemNivel : 5;
+    if (c.ativo === false) return { alvo: null, motivo: 'desligado (cfg.fallbackTerathan.ativo)' };
+    if (!nome || !nivel) return { alvo: null, motivo: 'personagem/nível não lido' };
+    if (!fbElegivel(nome)) return { alvo: null, motivo: `perfil ${perfilDe(nome).papel || '?'} fora de cfg.fallbackTerathan.personagens` };
+    if (noBoss) return { alvo: null, motivo: 'boss' };
+    if (disjSoloAte(nome) > Date.now()) return { alvo: null, motivo: `disjuntor de solo até ${new Date(disjSoloAte(nome)).toLocaleTimeString('pt-BR').slice(0, 5)}` };
+    { const r = pausaPosMorteRestante(nome); if (r > 0) return { alvo: null, motivo: `pausa pós-morte (${Math.ceil(r / 60e3)} min)` }; }
+    if (semProprio(nome)) return { alvo: null, motivo: 'grupo próprio suspenso (disjuntor v7.3)' };
+    let alvo = null, motivo = `nenhuma família ${fm} no bestiário`;
+    for (const [fam, f] of Object.entries(BESTIARIO)) {
+      if (!f || !f.card || !(fam.toLowerCase().includes(fm) || String(f.card).toLowerCase().includes(fm))) continue;
+      const v = motivoVeto(fam, f.card, dif, nome); if (v) { motivo = `veto: ${v.msg}`; continue; }
+      if (semProprioFam(fam, nome) || morreuEm(fam)) { motivo = `${fam} evitada por mortes recentes`; continue; }
+      const rec = recEfetivo(fam, dif); if (rec == null) { motivo = `${f.card}/${dif} sem nível recomendado`; continue; }
+      if (rec > nivel + margem) { motivo = `${f.card}/${dif} rec ${rec} > nível ${nivel} + ${margem}`; continue; }
+      const fr = fichaRecDe(f.card, dif); if (fr && (fr.indisp || fr.rec > nivel + margem)) { motivo = `ficha do jogo: ${f.card}/${dif} ${fr.indisp ? 'indisponível' : `rec ${fr.rec} > nível ${nivel} + ${margem}`}`; continue; }
+      if (!alvo || rec < alvo.rec) alvo = { fam, card: f.card, dif, rec, fallback: true };
+    }
+    return alvo ? { alvo, motivo: '' } : { alvo: null, motivo };
+  };
+  const fbRotulo = a => { const el = a && document.querySelector(`.hunt-card[data-monstro="${a.card}"]`); return ((el && (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim()) || a.card); };
+  /* chamada no lugar do semGrupoSemSolo: true = abriu a caçada de fallback (o ciclo segue); false = fluxo antigo (passa a vez ou espera) */
+  const fallbackTerathan = async (nivel, nome = nomePersonagem()) => {
+    const r = avaliarFallback(nivel, nome); LS.set('fbUlt.' + nome, { t: Date.now(), alvo: r.alvo, motivo: r.motivo, agindo: regrasAgem() });
+    if (!r.alvo) { if (regrasAgem() && fbCfg().ativo !== false && fbElegivel(nome)) logObs('fbNao.' + nome, `fallback: não abro Terathan ${fbCfg().dif} para ${nome} (${r.motivo})`); return false; }
+    if (!regrasAgem()) { logObs('obsFallback.' + nome, `[obs] teria aberto Terathan easy (fallback): ${nome}, ${fbRotulo(r.alvo)} / ${r.alvo.dif} (rec ${r.alvo.rec}); mantenho o fluxo antigo`); return false; }
+    if (Date.now() - LS.get('t.logFallback.' + nome, 0) > 10 * 60e3) { LS.set('t.logFallback.' + nome, Date.now()); log(`fallback: sem grupo adequado; abro Terathan easy público (${fbRotulo(r.alvo)}, rec ${r.alvo.rec})`); }
+    return abrirGrupoProprio(nivel, false, 0, r.alvo);
+  };
+  /* caçada de fallback aberta por este personagem há menos de esperaSuporteMin: semSoloNaCaca não o tira (espera ZeMarreta/ZERO) */
+  const fbEsperandoSuporte = nome => { const c = fbCfg(), cs = LS.get('cacaDoScript', {}) || {}; return c.ativo !== false && regrasAgem() && !!cs.fallback && cs.nome === nome && Date.now() - (cs.t || 0) < (+c.esperaSuporteMin || 0) * 60e3; };
+  const diagFallback = (nome = nomePersonagem(), nivel = nivelPersonagem()) => { const cs = LS.get('cacaDoScript', {}) || {}, c = fbCfg();
+    return { cfg: c, dif: fbDif(), nome, nivel, elegivel: fbElegivel(nome), agindo: regrasAgem(), suporte: fbEhSuporte(nome), avaliacao: nivel ? avaliarFallback(nivel, nome) : null,
+      cacaAberta: cs.fallback && cs.nome === nome ? { card: cs.card || null, fam: cs.fam, dif: cs.dif, rec: cs.rec, t: cs.t, esperaSuporteAte: (cs.t || 0) + (+c.esperaSuporteMin || 0) * 60e3, esperando: fbEsperandoSuporte(nome) } : null,
+      ultimo: LS.get('fbUlt.' + nome, null) }; };
+  /* ===== v8.2 R11: proteção (virtudes) confirmada depois de 'sem grupo' causado por semProtecao: reavalia os grupos já no próximo ciclo ===== */
+  const protegidoDeNovo = nome => { if (cfg.reavaliaAoProteger === false || !nome) return false; const m = +LS.get('semGrupoProtecao.' + nome, 0) || 0; if (!m || Date.now() - m > 30 * 60e3) return false;
+    LS.set('semGrupoProtecao.' + nome, 0); LS.set('semSoloProx.' + nome, 0); if (nome === nomePersonagem()) ociosoDesde = Math.min(ociosoDesde ?? Infinity, Date.now() - 20e3);
+    log('protegido: reavalio os grupos agora'); return true; };
   /* v7.7 DISJUNTOR DE SOLO: 2 mortes em caçada com ≤1 pessoa em 30 min (registro da morte com 'grupo') = sem caçada própria por 60 min (mesmo fluxo do semSolo) */
   const checarDisjSolo = (nome, hist, agora) => {
     const lim = Math.max(1, +cfg.disjSoloMortes || 2), n = hist.filter(x => agora - x.t < 30 * 60e3 && x.solo).length; if (n < lim) return '';
@@ -2140,17 +2208,22 @@
     if (cfg.trocarPersonagem !== false && chars.length > 1 && chars.some(livre) && !janelaBoss() && !grupoDoUsuario() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
       LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); try { if (cacando()) await sairDaCacaEsperar(); } catch (e) { if (estaPausado() || encerrado) throw e; } await sairDoPersonagem(); }
   };
-  const abrirGrupoProprio = async (nivel, comGrupo = false, tentVeto = 0) => {
-    if (soloProibido() && !comGrupo && !cacaSoloDoUsuario()) { const nm = nomePersonagem(); if (Date.now() - LS.get('t.logSemSoloProprio.' + nm, 0) > 10 * 60e3) { LS.set('t.logSemSoloProprio.' + nm, Date.now()); log(`${nm} não caça sozinho${motivoSemSolo(nm)}: não abro caçada própria`); } return false; } // v7.7
+  const abrirGrupoProprio = async (nivel, comGrupo = false, tentVeto = 0, forcado = null) => { /* v8.2 R10: forcado = caçada de fallback (Terathan easy) já avaliada por avaliarFallback */
+    if (soloProibido() && !comGrupo && !cacaSoloDoUsuario() && !forcado) { const nm = nomePersonagem(); if (Date.now() - LS.get('t.logSemSoloProprio.' + nm, 0) > 10 * 60e3) { LS.set('t.logSemSoloProprio.' + nm, Date.now()); log(`${nm} não caça sozinho${motivoSemSolo(nm)}: não abro caçada própria`); } return false; } // v7.7
     if (semProprio()) { if (Date.now() - LS.get('t.logSemProprio', 0) > 10 * 60e3) { LS.set('t.logSemProprio', Date.now()); log(`${nomePersonagem()}: grupo próprio suspenso (disjuntor, até ${new Date(LS.get('semProprio.' + nomePersonagem(), 0)).toLocaleTimeString('pt-BR').slice(0, 5)}): só grupos de outros`); } return false; } // v7.3
-    if (!(await regrasAntesDeAbrir(nivel, comGrupo))) return false; // v8.1 R2/R3/R4/R5 (modo observação: só registra)
-    if (!melhorCaca(nivel)) { if (Date.now() - LS.get('t.logSemCaca', 0) > 10 * 60e3) { LS.set('t.logSemCaca', Date.now()); log(`sem caçada própria adequada${bestiarioPronto() ? '' : ' (bestiário vazio: tento ler de novo em 5 min)'}`); } return false; }
+    if (!forcado && !(await regrasAntesDeAbrir(nivel, comGrupo))) return false; // v8.1 R2/R3/R4/R5 (modo observação: só registra); v8.2: o fallback já passou pelas mesmas regras em avaliarFallback
+    if (!forcado && !melhorCaca(nivel)) { if (Date.now() - LS.get('t.logSemCaca', 0) > 10 * 60e3) { LS.set('t.logSemCaca', Date.now()); log(`sem caçada própria adequada${bestiarioPronto() ? '' : ' (bestiário vazio: tento ler de novo em 5 min)'}`); } return false; }
     if (!(await abrirCaca())) { log('não consegui abrir a janela de caça'); return false; }
     q('.hunt-aba[data-hunt-aba=mobs]')?.click(); await sleep(500);
     if (q('[data-hunt-escolhido]')) { q('[data-passo-trocar="1"]')?.click(); await sleep(500); }
     try { await coletarSessoes(); } catch (e) { if (estaPausado()) throw e; } // v5.9
     let alvo = null; // v5.9.26: confere a ficha do jogo; recomendada acima do teto -> próxima melhor (até 5)
-    for (let i = 0; i < 5; i++) { alvo = melhorCaca(nivel); if (!alvo || alvo.fixa) break;
+    for (let i = 0; i < 5; i++) { alvo = forcado ? { ...forcado } : melhorCaca(nivel); if (!alvo || alvo.fixa) break;
+      if (forcado) { /* v8.2 R10: fallback não troca de caçada: ficha do jogo acima de nível + margemNivel (ou indisponível) = não abre */
+        let fr = null; try { fr = await lerFicha(alvo.card, alvo.dif); } catch (e) { if (estaPausado()) throw e; }
+        const mg = Number.isFinite(+fbCfg().margemNivel) ? +fbCfg().margemNivel : 5; if (fr) alvo.recJogo = fr.rec;
+        if (fr && (fr.indisp || fr.rec > nivel + mg)) { log(`fallback: ficha do jogo ${alvo.card}/${alvo.dif} ${fr.indisp ? 'indisponível' : `recomenda nível ${fr.rec} (> ${nivel} + ${mg})`}: não abro`); alvo = null; }
+        break; }
       { const mot = cacaInutil(alvo, nivel); /* v7.1: caçada própria que já rendeu ~0%/h não é reaberta em loop */
         if (mot && alvo.piso) { if (Date.now() - LS.get('t.logInutil', 0) > 30 * 60e3) { LS.set('t.logInutil', Date.now()); log(`nenhuma caçada própria que renda XP no nível ${nivel}: não reabro ${alvo.card}/${alvo.dif} (${mot}); sigo procurando grupo público`); } alvo = null; break; }
         if (mot) { const ff = LS.get('famFraca.' + nomePersonagem(), {}); ff[alvo.fam] = Date.now(); LS.set('famFraca.' + nomePersonagem(), ff); log(`caçada própria ${alvo.card}/${alvo.dif} sem XP (${mot}): evito por 1 h e escolho outra`); alvo = null; continue; } }
@@ -2167,10 +2240,11 @@
     try { await lerDifInfo(); } catch (e) { if (estaPausado()) throw e; } // v5.9.16
     q(`.hunt-nivel[data-nivel="${alvo.dif}"]`)?.click(); await sleep(700);
     /* v8.1 R2 (b): ANTES de confirmar, lê na janela as criaturas que nascem ('Troll ×1 Ogre ×3'); termo vetado = não abre (agindo: volta, marca a caçada por 12 h e tenta a próxima, até 3) */
-    if (!alvo.fixa && !cacaSoloDoUsuario() && vetoCfg().ativo !== false) { const nm = nomePersonagem(), sp = lerSpawnJanela(), h = sp && casaTermo(sp, termosVeto(nm));
+    if (!alvo.fixa && !cacaSoloDoUsuario() && (forcado || vetoCfg().ativo !== false)) { /* v8.2: o fallback sempre confere as criaturas que nascem */ const nm = nomePersonagem(), sp = lerSpawnJanela(), h = sp && casaTermo(sp, termosVeto(nm));
       if (h) { const msg = `${alvo.card}/${alvo.dif} (família ${h.grupo}: ${h.texto} nasce na caçada)`;
         if (regrasAgem()) { const vs = LS.get('vetoSpawn.' + nm, {}) || {}; vs[alvo.card] = { di: DIFS.indexOf(alvo.dif), ate: Date.now() + 12 * 36e5, grupo: h.grupo, termo: h.termo }; LS.set('vetoSpawn.' + nm, vs);
           logObs('veto.' + h.grupo, `veto: não abro caçada própria de ${msg}`); q('[data-passo-trocar="1"]')?.click(); await sleep(400);
+          if (forcado) { log(`fallback: ${alvo.card}/${alvo.dif} mostra ${h.texto} nascendo: não abro; sigo o fluxo antigo`); return false; } // v8.2 R10: sem outra tentativa
           return tentVeto < 2 ? abrirGrupoProprio(nivel, comGrupo, tentVeto + 1) : false; }
         logObs('obs.veto.' + h.grupo, `[obs] teria vetado ${msg}: não abriria caçada própria`); } }
     let faixa = null; const jaPublica = qa('button').some(b => /cancel/i.test(b.innerText) && /p[úu]blic/i.test(b.innerText));
@@ -2178,14 +2252,14 @@
       const pub = qa('button').find(b => /p[úu]blic/i.test(b.innerText) && !/cancel/i.test(b.innerText) && !b.classList.contains('hunt-aba'));
       if (pub) {
         pub.click(); await sleep(900);
-        try { faixa = await ajustarConfirmPublica(nivel); } catch (e) { if (estaPausado()) throw e; log('ajuste da faixa falhou: ' + e.message); }
+        try { faixa = await ajustarConfirmPublica(forcado ? 0 : nivel); } /* v8.2 R10: fallback sem faixa mínima de nível (ZeMarreta/ZERO podem ter nível bem menor) */ catch (e) { if (estaPausado()) throw e; log('ajuste da faixa falhou: ' + e.message); }
         const conf = q('.hunt-lfg-tp-acoes .chrome-btn-active');
         if (conf && !conf.disabled) { conf.click(); await sleep(1500); }
       } else log('botão de caçada pública não encontrado, iniciando mesmo assim');
     }
     const start = q('.hunt-start'); if (start) { start.click(); await sleep(1500); }
     try { await ajustarLoot(true); } catch (e) { if (estaPausado() || encerrado) throw e; } // v7.1: a janela da caçada já está aberta: aplica o filtro de loot na caçada nova
-    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now(), dif: alvo.dif, rec: alvo.rec, proprio: true }); LS.set('proprioAberto.' + nomePersonagem(), Date.now()); // v7.3; v8.1: dif/rec/proprio para o registro de mortes (mortes.v2)
+    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now(), dif: alvo.dif, rec: alvo.rec, proprio: true, ...(forcado ? { fallback: true, card: alvo.card } : {}) }); // v8.2: fallback marca a caçada (espera do suporte) LS.set('proprioAberto.' + nomePersonagem(), Date.now()); // v7.3; v8.1: dif/rec/proprio para o registro de mortes (mortes.v2)
     LS.set('t.trocarParaGrupo', Date.now()); // v5.9.18: o relógio dos 15 min começa ao abrir (saía 3 s depois de abrir a caçada da missão)
     log(`abriu grupo público: ${alvo.card} / ${alvo.dif}${alvo.missao ? ' [missão da guilda]' : ''} (rec ${alvo.rec}${alvo.recJogo != null ? `, jogo ${alvo.recJogo}` : ''}, você ${nivel})${faixa && (faixa.min || faixa.max) ? ` faixa ${faixa.min || '-'}–${faixa.max || '-'}` : ''}`);
     return true;
@@ -2278,6 +2352,7 @@
       if (g && cfg.perfisAtivo !== false && !perfilDe(nomeCc).aceitaGrupoDesconhecido && !(g.meu || g.amigo || g.daGuilda || g.herdado || g.usuario)) {
         if (regrasAgem()) { logObs('perfilDesc.' + nomeCc, `perfil: ${nomeCc} não entra em grupo de desconhecido (${g.lider})`); g = null; } else logObs('obsPerfilDesc.' + nomeCc, `[obs] teria esperado: ${nomeCc} não entraria no grupo de desconhecido ${g.lider} (perfil)`); }
       if (g) {
+        LS.set('semGrupoProtecao.' + nomeCc, 0); // v8.2 R11
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
         LS.set('ultimoGrupo', { lider: g.lider, missao: !!g.missao, rec: g.rec, nome: nomePersonagem(), t: Date.now(), amplo: !!g.amplo });
@@ -2288,7 +2363,8 @@
       }
       falhas = cfg.tentativasAntesDeAbrir; // nenhum serve: abre o próprio já
       log('nenhum grupo público adequado ao nível ' + nivel);
-      if (semSoloCc) { falhas = 0; await semGrupoSemSolo(nomeCc); return; } // v7.7: nunca abre a própria; passa a vez ou espera
+      LS.set('semGrupoProtecao.' + nomeCc, semProtecao(nomeCc) ? Date.now() : 0); // v8.2 R11: 'sem grupo' com a proteção pendente (filtro só amigo/guilda/meu com 3+)
+      if (semSoloCc) { falhas = 0; if (await fallbackTerathan(nivel, nomeCc)) { ociosoDesde = null; return; } await semGrupoSemSolo(nomeCc); return; } // v7.7: nunca abre a própria; passa a vez ou espera; v8.2 R10: antes, a exceção Terathan easy
     }
     if (await abrirGrupoProprio(nivel)) { falhas = 0; ociosoDesde = null; }
     else { falhas = 0; } // v5.9.6: sem caçada própria possível (ex.: bestiário vazio), volta a procurar grupo em vez de repetir a falha a cada 5 s
@@ -2677,7 +2753,8 @@
         let vale = !!alvo; // v6.1: juntar só se o grupo do meu personagem (com +25%) render pelo menos o atual; nunca sai do grupo escolhido por você
         if (alvo && grupoDoUsuario()) vale = false;
         if (alvo && vale) { const cm = await acharCard(alvo.lider), im = cm ? infoCard(cm) : null;
-          if (im && (im.pen || 0) > (cfg.penMaxMeu ?? 10)) vale = false;
+          if (im && im.fbMeu && !noBoss) { if (Date.now() - LS.get('t.logFbSuporte', 0) > 10 * 60e3) { LS.set('t.logFbSuporte', Date.now()); log(`suporte: ${alvo.lider} abriu Terathan ${im.dif || ''} sozinho (fallback): vou junto`); } } // v8.2 R10: sem comparar XP nem penalidade
+          else if (im && (im.pen || 0) > (cfg.penMaxMeu ?? 10)) vale = false;
           else if (im && emGrupo() && !lider) { const ca = liderAtual() && await acharCard(liderAtual()), ia = ca ? infoCard(ca) : null;
             if (ia && ia.xph > im.xph * (cfg.bonusMeu ?? 1.25)) vale = false; }
           if (!vale && Date.now() - LS.get('t.logJuntarMeus', 0) > 30 * 60e3) { LS.set('t.logJuntarMeus', Date.now()); log(`não vou para o grupo de ${alvo.lider}: o grupo atual rende mais (ou a penalidade é alta)`); } }
@@ -2924,6 +3001,7 @@
     stop() { encerrado = true; if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; }, // v7.1: marca 'encerrado' (o ciclo em andamento sai)
     _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i, o) => vestirDaMochila(n, i, o), _cliqueReal: el => cliqueReal(el), _fecharJanelas: antes => fecharJanelasDoScript(antes || new Set()), _ultimaEntrada: () => ultimaEntrada, _abrirMochila: () => abrirMochila(), _vestirUlt: () => vestirDaMochila.ult, _verificarEquip: () => verificarEquipamento(), _cuidarEquip: n => cuidarEquipamento(n || nomePersonagem()), _morteTs: n => morteTs(n), _semEquipAtivo: n => semEquipAtivo(n), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), _lerEquip: () => lerEquipamento(), _faltaConhecida: n => faltaConhecida(n), _leituraInvalida: nomes => motivoLeituraInvalida(nomes), _avisoTickets: () => avisoTicketsBoss(), _outrosDisponiveis: n => outrosDisponiveis(n), _soltarHover: el => soltarHover(el), // v7.8
     resumoMortes: (dias = 3) => resumoMortes(dias), saude: () => saude(), _sentinelas: () => checarSentinelas(), _lerOnde: () => lerOnde(), _testBuild: () => !!janelaTestBuild(), _motivoVeto: (f, c, d, n) => motivoVeto(f, c, d, n || nomePersonagem()), _perfil: n => perfilDe(n || nomePersonagem()), _regrasAbrir: (nv, g) => regrasAntesDeAbrir(nv, !!g), _lerSpawn: () => lerSpawnJanela(), _melhorCacaSemRegras: n => melhorCaca(n, true), // v8.1
+    _fallbackTerathan: (n, nv) => diagFallback(n || nomePersonagem(), nv || nivelPersonagem()), _abrirFallback: (nv, n) => fallbackTerathan(nv || nivelPersonagem(), n || nomePersonagem()), _grupoFallback: x => fbGrupoDoMeu(x), _protegidoDeNovo: n => protegidoDeNovo(n || nomePersonagem()), // v8.2
     xp: resumoXP, resumo: (dias = 3) => resumoDias(dias), resumoHoras: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
     async testarWebhook() { /* v7.3 */ const r = await enviarWebhook(`[uoAuto] teste do aviso externo (v ${VERSAO}) ${new Date().toLocaleString('pt-BR')}`); log(`webhook: teste ${r.ok ? (r.opaco ? 'enviado (sem confirmação: resposta bloqueada pelo CORS)' : 'enviado') : 'falhou: ' + r.erro}`); return r; },

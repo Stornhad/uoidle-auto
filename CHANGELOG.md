@@ -4,6 +4,26 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.2 (20/12)
+
+Pedido do usuário (20/12 08:08): "Se não tem uma hunt boa, ele pode abrir uma Terathan easy, isso ele aguenta sozinho. Magos aguentam isso sozinho, especialmente se chamar um char da conta suporte (ZeMarreta ou ZERO) junto."
+- **exceção 'Terathan easy' (R10, `cfg.fallbackTerathan = { ativo, personagens: ['mago','arqueiro'], dif: 'easy', familia: 'terathan', esperaSuporteMin: 10, margemNivel: 5, suporte: ['ZeMarreta','ZERO'] }`)**:
+  quem não caça sozinho (perfil mago/arqueiro da v8.1 ou `cfg.semSolo`, como o Stornhad) e não achou grupo público adequado, no lugar de passar a vez/esperar, abre caçada própria
+  PÚBLICA só de Terathan na dificuldade easy ('facil' do script), sem faixa mínima de nível (para o suporte poder entrar). Só se: papel/nome em `personagens`; família fora do veto
+  da v8.1 (lista R2, aprendido por morte R3, spawn já visto R2 b); rec da caçada (e da ficha do jogo, se lida) <= nível + 5; fora da pausa pós-morte (R5), do disjuntor de solo (v7.7),
+  do disjuntor de grupo próprio (v7.3) e da família evitada por mortes (v7.5). ANTES de confirmar, criatura vetada nascendo na janela = não abre (marca por 12 h) e segue o fluxo antigo.
+  Log 'fallback: sem grupo adequado; abro Terathan easy público (X, rec N)' (1x/10 min); motivo de não abrir: 'fallback: não abro Terathan easy para X (...)' (1x/10 min).
+  Com a caçada de fallback aberta e 1 pessoa, o `semSoloNaCaca` não tira o personagem por 10 min (espera o suporte); depois, sozinho, volta ao fluxo antigo (sai e procura grupo).
+  Mesma chave da v8.1: com `modoObservacao: true` só registra '[obs] teria aberto Terathan easy (fallback): ...' e mantém o fluxo antigo.
+- **suporte**: ZeMarreta/ZERO (`fallbackTerathan.suporte`) dão prioridade ao grupo público de um personagem seu sozinho em Terathan easy (logo depois de grupo escolhido por você/herdado;
+  sem comparar XP nem penalidade, também no 'juntando meus personagens'); grupo escolhido por você e boss continuam acima. Sem comunicação entre abas (só a lista pública do jogo).
+- **reavaliação ao recuperar a proteção (R11, `cfg.reavaliaAoProteger: true`)**: 'nenhum grupo público adequado' com virtudes pendentes (o filtro só aceita amigo/guilda/meu com 3+) marca a causa;
+  quando a pendência zera ('protegido de novo'), zera a espera de 2 min e o ocioso: 'protegido: reavalio os grupos agora' e procura no próximo ciclo (Stornhad 20/12: 08:04:17 sem grupo,
+  08:04:27 protegido). Nenhum filtro de segurança mudou.
+
+API `window.__uoAuto`: mesmas chaves da v8.1 e novas (`_fallbackTerathan` diagnóstico, `_abrirFallback`, `_grupoFallback`, `_protegidoDeNovo`; lista em tests/api-v82.json).
+Sem venda, descarte, banco ou distribuição de pontos; sem clicar em 'Test build'; grupos escolhidos por você continuam absolutos.
+
 ## v8.1 (20/12)
 
 Leitura da tela real do jogo em 20/12 (fixtures `tests/fixtures/party-cards.html` e `tests/fixtures/hunts-jogo.json`) e as 19 mortes de 19/12 (13 em caçada própria/sozinho):
