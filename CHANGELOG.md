@@ -4,6 +4,33 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.1 (20/12)
+
+Leitura da tela real do jogo em 20/12 (fixtures `tests/fixtures/party-cards.html` e `tests/fixtures/hunts-jogo.json`) e as 19 mortes de 19/12 (13 em caçada própria/sozinho):
+- **teleporte validado (R1, `cfg.tpValidar`, age sempre)**: o jogo não mostra mais 'x N y N', então `posAtual()` devolvia '' e todo clique em Teleport contava como entrada
+  ('teleportou para o líder (posição ? -> ?)' 5x em 40 s na Free). Agora o lugar vem do `data-party-onde` dos cartões do grupo: antes do clique lê o do líder e o meu (`.party-eu`);
+  depois espera até ~8 s (1 leitura/s) o líder virar `comigo` e eu `caca`. Virou = entrada (conta no disjuntor de 4 em 4 min como antes); não virou = 'sem efeito' (3 seguidos: regra de
+  sempre; grupo escolhido por você nunca é abandonado, espera 5 min). Valor fora de {comigo, outra, cidade, caca} = 'não confirmado' (sem efeito) e 'valor novo de party-onde: X' 1x por valor.
+  No máx. 1 clique em Teleport por 60 s por personagem. `posAtual()` continua como alternativa quando houver x/y na tela.
+- **janela 'Test build' (R9)**: o script nunca clica nela nem a fecha (nem em 'Restart session'/'Stop test'); com ela aberta não clica em Teleport ('janela Test build aberta: aguardando', 1x/30 min).
+- **sentinelas de leitura (R7, `cfg.sentinelas`, age sempre)**: 1x/min confere os cartões do grupo com `data-party-onde`, a lista de monstros da janela HUNT (aba NEW HUNT aberta) e a energia
+  (`[data-party-energia]` ou o tempo de energia do retrato). Faltando por 3+ min: 'ALERTA: leitura X falhou há N min' (1x/h por item, mesmo caminho do webhook). `__uoAuto.saude()` mostra o estado.
+- **MODO OBSERVAÇÃO (R6, `cfg.modoObservacao: true` por padrão)**: as regras abaixo só registram '[obs] teria vetado ...' / '[obs] teria esperado ...' (1x/10 min por motivo) até
+  `__uoAuto.set({ modoObservacao: false })`. Valem só para caçada própria aberta pelo script; grupo de outros players, grupo/caçada escolhido por você, `cacaFixa` e boss não mudam:
+  - **veto de caçada própria (R2, `cfg.vetoCacadaPropria = { ativo, familias }`)**: semente drake/dragon/wyrm/wyvern, mage/lich/daemon/shaman/necromancer/sorcerer/wizard/spectre, gargoyle
+    (Terathan não). Compara (sem maiúsculas, por trecho) a família, o card, o texto do card ('Drake ★ Destard') e as criaturas que nascem até a dificuldade (lidas no '?'); e, ANTES de
+    confirmar, as criaturas que a janela da caçada escolhida mostra ('Troll ×1 Ogre ×3'). Vetada: escolhe a próxima permitida; nenhuma: fluxo do sem-solo (passa a vez ou espera).
+    Log 'veto: não abro caçada própria de X (família Y: termo)';
+  - **aprendizado por morte (R3, `cfg.vetoAprendeMorte`)**: morte em caçada própria (solo ou grupo aberto pelo script) veta a família para ESSE personagem por 12 h (`uoAuto.vetoFam.<nome>`);
+  - **perfis (R4, `cfg.perfisAtivo`, `cfg.perfis`)**: nome -> { papel, podeSolo, veto, aceitaGrupoDesconhecido }; sem perfil, pela classe: mago/arqueiro nunca abrem caçada própria
+    (mesmo fluxo do `semSolo` da v7.7), guerreiro (tank) só com recomendado <= nível - 5 enquanto o grupo tiver menos de 3. Stornhad continua em `semSolo`;
+  - **pausa pós-morte (R5, `cfg.pausaPosMorteMin: 2`)**: sem NOVA caçada própria por 2 min depois de morrer (conta da mesma morte da pausa de 2 min existente; não soma; 0 desliga).
+- **registro de mortes (R8)**: `uoAuto.mortes.v2` (até 200) com { t, nome, familia, area, tamGrupo, propria, nivel, difRec, virtudesAtivas, lider, grupoUsuario, xp };
+  `__uoAuto.resumoMortes(dias = 3)` devolve total, por personagem, por família, % caçada própria x terceiros e perda de XP somada (mortes simuladas ficam de fora).
+
+API `window.__uoAuto`: mesmas chaves da v8.0 e novas (`resumoMortes`, `saude`, `_sentinelas`, `_lerOnde`, `_testBuild`, `_motivoVeto`, `_perfil`, `_regrasAbrir`, `_lerSpawn`,
+`_melhorCacaSemRegras`; lista em tests/api-v81.json). Mesmos textos de log antigos. Sem venda, descarte, banco ou distribuição de pontos.
+
 ## v8.0 (18/12)
 
 Correção de duas falhas encadeadas vistas na conta Free (log de 18/12 15:03–15:12, v7.9):

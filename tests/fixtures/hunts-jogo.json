@@ -1,0 +1,21 @@
+{
+  "_fonte": "Lista 'PICK A MONSTER' da janela HUNT (aba NEW HUNT), lida em 20/12/2026 na conta Free. Formato do jogo: 'Monstro ★ Area'. A lista do jogo traz so o monstro principal e a area; os monstros extras que nascem na area (ex.: 'Troll x1 Ogre x3 Cyclops x3' em Destard (Giants)) aparecem na janela da hunt depois de escolhida.",
+  "hunts": [
+    ["Rat", "Britain Sewers"], ["Skeleton", "Vesper Graveyard"], ["Ratman", "Deceit (Ratmen)"], ["Brigand", "Britain Sewers"],
+    ["Zombie", "Britain Graveyard"], ["Red Solen Worker", "Anthill (Solen)"], ["Orc", "Orc Cave"], ["Giant Spider", "Forest 2"],
+    ["Lizardman", "Island 1 (Lizardmen)"], ["Scorpion", "Island 1 (Desert)"], ["Troll", "Destard (Giants)"], ["Spectre", "Deceit (Lich)"],
+    ["Green Goblin", "Britain Sewers"], ["Frost Spider", "Ice Dungeon"], ["Ophidian Warrior", "Island 2 (Ophidian)"], ["Juka Warrior", "Swamp (Juka Warrior)"],
+    ["Gargoyle", "Khaldun (Gargoyle)"], ["Terathan Drone", "Khaldun"], ["Water Elemental", "Island 2 (Elementals)"], ["Air Elemental", "Island 2 (Air)"],
+    ["Fire Elemental", "Fire"], ["Minotaur", "Island 2 (Minotaur)"], ["Yomotsu Warrior", "Swamp (Yomotsu Warrior)"], ["Drake", "Destard"], ["Chaos Daemon", "Khaldun (Daemon)"]
+  ],
+  "vetoCacadaPropriaSemente": {
+    "_nota": "Regra do usuario (20/12): o script NUNCA abre caçada propria contra dragoes/drakes, magos e lançadores de magia, nem gargoyles. Entrar em grupo de outros players continua permitido; grupo escolhido pelo usuario continua absoluto. Terathans NAO foram vetados. A lista abaixo e SEMENTE editavel por cfg; so 'Juka Mage' foi visto nos logs de morte, os demais lançadores sao palpite razoavel de Ultima Online e devem ser confirmados.",
+    "dragoes": ["drake", "dragon", "wyrm", "wyvern"],
+    "lancadores": ["mage", "lich", "daemon", "shaman", "necromancer", "sorcerer", "wizard", "spectre"],
+    "gargoyles": ["gargoyle"]
+  },
+  "mortes_19_12": {
+    "_nota": "Mortes registradas em 19/12 na Free e na Support: 19. Em caçada propria/sozinho: 13. Em grupo de terceiros: 6. Famílias: drake 4 (Elentari), gargoyle 3, Juka 3 (Juka Mage, Juka Warrior), terathan 2, minotaur scout 2, outras 1 cada.",
+    "perdaXpPorMorte": "15% de um nivel (uma vez 14%)"
+  }
+}

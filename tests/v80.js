@@ -50,8 +50,9 @@ const ener=(w,m)=>S(w,'energiaChars',Object.fromEntries(Object.entries(m).map(([
 
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão e regras ---------- */
-  t('@version 8.0 e constante interna 8.0', /^\/\/ @version\s+8\.0$/m.test(code) && /GM_info\?\.script\?\.version\) \|\| '8\.0';/.test(code));
-  t('CHANGELOG com v8.0 no topo', /^## (v[\d.]+)/m.exec(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8'))[1]==='v8.0');
+  /* v8.1: aceita versões seguintes (mesmo padrão do tests/v79.js) */
+  t('@version 8.0+ e constante interna igual', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.0;})());
+  t('CHANGELOG com v8.0 (v8.1: versões novas antes)', /^## v8\.0 /m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const i=code.indexOf('/* v8.0: ENERGIA CONHECIDA'),j=code.indexOf('const energiaMinima = ');const tr=code.slice(i,j);
     t('trecho novo sem venda/descarte/banco/pontos', i>0 && !/Mark as spare|Destroy|Sell on|Bank|banco\(|ponto/i.test(tr.replace(/\/\*[\s\S]*?\*\//g,''))); }
 

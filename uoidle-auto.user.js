@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      8.0
+// @version      8.1
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -18,14 +18,15 @@
             2) ficar abastecido de itens e armadura (reagentes, poções, bandagens, conserto e vestir da mochila);
             3) entrar sempre no boss do Doom Gauntlet com o personagem de maior nível da conta (que tenha energia).
      Regras fixas: nunca vende, joga fora ou destrói itens; sem banco automático; nunca distribui pontos de skill/stat/atributo.
-     Console: window.__uoAuto (version, set, pausar, retomar, resumo, resumoHoras, testarWebhook, tick, simularMorte, lerMortes, lerEquipamento...).
+     Console: window.__uoAuto (version, set, pausar, retomar, resumo, resumoHoras, resumoMortes, saude, testarWebhook, tick, simularMorte, lerMortes, lerEquipamento...).
+     v8.1: regras de caçada própria (veto, perfis, pausa pós-morte, aprendizado por morte) em MODO OBSERVAÇÃO por padrão: __uoAuto.set({ modoObservacao: false }) liga.
      Índice de seções (banners "===== NOME =====" ao longo do arquivo, na ordem em que aparecem):
        CONFIGURAÇÃO · LEITURA DO JOGO (bestiário e XP esperado) · UTILITÁRIOS · LEITURA DO JOGO (janelas e menus) · REPARO / REABASTECIMENTO ·
        ROTINAS (correio, diária, Prey) · LEITURA DO JOGO (guilda) · TROCA DE PERSONAGEM · LEITURA DO JOGO (wiki) · MORTE E PROMPTS ·
        EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
        TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
        TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.0';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.1';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -115,6 +116,16 @@
     pausaMorteMin: 2,      // v5.7: depois de morrer, fora da caça por N minutos
     reservaOuro: 30000,     // v5.7: virtudes só gastam o que passa dessa reserva
     manterVirtudes: true, checarEquipamento: true, vestirDaMochila: true, virtudesNomes: ['Compassion', 'Spirituality', 'Honesty', 'Justice'], virtudesOuroMax: 60000, durMinima: 0.15,
+    /* v8.1: regras novas (cada uma com chave própria). modoObservacao: true = R2/R3/R4/R5 só registram '[obs] ...' (nada muda no jogo); __uoAuto.set({ modoObservacao: false }) liga de verdade.
+       tpValidar (R1) e sentinelas (R7) agem sempre (são correções). */
+    modoObservacao: true,   // v8.1 R6
+    tpValidar: true,        // v8.1 R1: teleporte confirmado pelo data-party-onde dos cartões do grupo (líder 'comigo' e eu 'caca')
+    vetoCacadaPropria: { ativo: true, familias: ['drake', 'dragon', 'wyrm', 'wyvern', 'mage', 'lich', 'daemon', 'shaman', 'necromancer', 'sorcerer', 'wizard', 'spectre', 'gargoyle'] }, // v8.1 R2: semente (dragões + lançadores + gargoyles; Terathan NÃO); substring sem diferenciar maiúsculas
+    vetoAprendeMorte: true, // v8.1 R3: morte em caçada própria = família vetada por 12 h para esse personagem (só caçadas próprias abertas pelo script)
+    perfisAtivo: true,      // v8.1 R4
+    perfis: {},             // v8.1 R4: { Nome: { papel: 'tank'|'mago'|'arqueiro'|'boss', podeSolo: bool, veto: [...], aceitaGrupoDesconhecido: bool } }; sem perfil = inferido pela classe
+    pausaPosMorteMin: 2,    // v8.1 R5: sem NOVA caçada própria por N min depois de morrer (0 desliga; não soma com a pausa de 2 min existente)
+    sentinelas: true,       // v8.1 R7: confere 1x/min se as leituras essenciais existem; falha por 3+ min = ALERTA (1x/h por item)
   };
   let cfg = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
@@ -230,7 +241,10 @@
     if (!r || !Number.isFinite(+r.nivelRec)) return null;
     const v = { rec: +r.nivelRec, indisp: !!r.indisponivel, ts: Date.now() }; const all = fichaCache(); all[card + '|' + dif] = v; LS.set('fichaRec', all); return v; };
   // Melhor caçada própria para o nível: v5.9: maior XP esperado com nível recomendado <= nível + margem
-  const melhorCaca = (nivel) => {
+  const melhorCaca = (nivel, semRegras = false) => {
+    /* v8.1 R2/R3/R4: com as regras agindo (modo observação desligado) pula caçadas vetadas e, para tank com grupo < 3, rec acima de nível - 5. semRegras = escolha antiga (comparação/registro) */
+    const nmR = nomePersonagem(), filtra = !semRegras && regrasAgem(), tp = filtra ? tetoPerfil(nivel, nmR) : Infinity;
+    const barrada = (fam, card, dif, rec) => filtra && (!!motivoVeto(fam, card, dif, nmR) || (rec != null && rec > tp));
     if (cfg.cacaFixa?.monstro) { const fam = familiaDoMonstro(cfg.cacaFixa.monstro) || familiaDoMonstro(cfg.cacaFixa.monstro.replace(/([a-z])([A-Z])/g, '$1 $2')); return { fam: fam || cfg.cacaFixa.monstro, card: slug(cfg.cacaFixa.monstro), dif: cfg.cacaFixa.dif || 'facil', rec: fam ? recEfetivo(fam, cfg.cacaFixa.dif || 'facil') : 0, fixa: true }; }
     // 1º: caçada de missão aberta da guilda que caiba no nível (card com o nome de uma criatura da missão)
     const cards = [...document.querySelectorAll('.hunt-card[data-monstro]')].map(c => c.dataset.monstro);
@@ -239,7 +253,7 @@
       const card = slug(cr); if (cards.length && !cards.includes(card)) continue;
       const fam = familiaDoMonstro(cr); if (!fam) continue;
       for (const dif of difsSolo()) {
-        const rec = recEfetivo(fam, dif); if (rec == null || rec > tetoSolo(nivel) || soloEvita(fam, dif, card) || fichaAlta(card, dif, nivel)) continue;
+        const rec = recEfetivo(fam, dif); if (rec == null || rec > tetoSolo(nivel) || soloEvita(fam, dif, card) || fichaAlta(card, dif, nivel) || barrada(fam, card, dif, rec)) continue; // v8.1: barrada
         if (!bestM || DIFS.indexOf(dif) > DIFS.indexOf(bestM.dif)) bestM = { fam, card, dif, rec, missao: true };
       }
     }
@@ -248,7 +262,7 @@
     for (const [fam, f] of Object.entries(BESTIARIO)) {
       if (!f.card || rendeBaixo(fam, true) || LS.get('famFraca.' + nomePersonagem(), {})[fam] > Date.now() - 60 * 60e3 || semProprioFam(fam)) continue; // rendeu menos da metade da melhor caçada medida (ex.: Troll a 8%/h); v5.8.22: ou abaixo do mínimo na última hora
       for (const dif of difsSolo()) {
-        const rec = recEfetivo(fam, dif); if (rec == null || soloEvita(fam, dif, f.card) || fichaAlta(f.card, dif, nivel)) continue;
+        const rec = recEfetivo(fam, dif); if (rec == null || soloEvita(fam, dif, f.card) || fichaAlta(f.card, dif, nivel) || barrada(fam, f.card, dif, rec)) continue; // v8.1: barrada
         const xph = cfg.prioridadeXP === false ? rec : xpHora(fam, dif, false);
         const noPiso = rec >= nivel - (cfg.abaixoSolo ?? 15); // v5.9.15: Minamoto 48 abriu Brigand trivial (rec 20) a 12%/h
         if (rec <= tetoSolo(nivel) && (!best || (noPiso && !best.noPiso) || (noPiso === !!best.noPiso && (xph > best.xph || (xph === best.xph && rec > best.rec)))))
@@ -256,7 +270,7 @@
       }
     }
     if (!best) { /* v5.8.12: teto abaixo de toda a tabela (nível baixo + margem -3 + folga de morte) travava o personagem em loop 'sem caçada adequada'. Cai para a caçada mais fácil que existir. */
-      for (const [fam, f] of Object.entries(BESTIARIO)) { if (!f.card || soloEvita(fam, DIFS[0], f.card)) continue; const rec = recEfetivo(fam, DIFS[0]); if (rec != null && (!best || rec < best.rec)) best = { fam, card: f.card, dif: DIFS[0], rec, piso: true }; }
+      for (const [fam, f] of Object.entries(BESTIARIO)) { if (!f.card || soloEvita(fam, DIFS[0], f.card)) continue; const rec = recEfetivo(fam, DIFS[0]); if (filtra && motivoVeto(fam, f.card, DIFS[0], nmR)) continue; /* v8.1: o piso (a mais fácil que existir) respeita o veto, não o teto do perfil (senão nível baixo trava) */ if (rec != null && (!best || rec < best.rec)) best = { fam, card: f.card, dif: DIFS[0], rec, piso: true }; }
       if (best && Date.now() - LS.get('t.logPiso', 0) > 10 * 60e3) { LS.set('t.logPiso', Date.now()); log(`nenhuma caçada no teto do nível ${nivel}: usando a mais fácil (${best.fam}/${best.dif}, rec ${best.rec})`); }
     }
     return best;
@@ -416,6 +430,22 @@
   /* v7.0: coordenadas na base da tela ("x 72 y 127"): primeiro um elemento cujo texto é só a coordenada (não pega linha de chat), senão o texto da página */
   const posAtual = () => { const re = /\bx\s*(\d+)\s*y\s*(\d+)\b/i; const el = qa('div,span,p,small,b,strong').find(e => /^x\s*\d+\s*y\s*\d+$/i.test((e.textContent || '').replace(/\s+/g, ' ').trim()));
     const m = (el ? el.textContent : document.body?.innerText || '').match(re); return m ? `${m[1]},${m[2]}` : ''; };
+  /* v8.1 R1: o jogo não mostra mais 'x N y N' (posAtual() devolve '' sempre; o teleporte era contado como entrada mesmo sem efeito: 5x em 40 s na Free em 19/12).
+     Lugar de cada membro: span.party-onde[data-party-onde] do cartão (visto de quem olha): 'comigo' = mesma área que eu, 'outra' = outra área, 'cidade' = na cidade;
+     no MEU cartão (.party-eu), 'caca' = estou caçando. Teleporte confirmado = líder 'comigo' e eu 'caca'. posAtual() fica só como alternativa quando o jogo mostrar x/y. */
+  const ONDE_CONHECIDOS = ['comigo', 'outra', 'cidade', 'caca'];
+  const ondeDoCard = c => { const e = c && c.querySelector('[data-party-onde]'); return e ? String(e.getAttribute('data-party-onde') || '').trim() : null; };
+  const lerOnde = () => { const cs = [...document.querySelectorAll('.party-slot-card')];
+    const ld = cs.find(c => c.classList.contains('is-lead') || c.querySelector('.party-estrela')), eu = cs.find(c => c.classList.contains('party-eu'));
+    return { lider: ondeDoCard(ld), eu: ondeDoCard(eu), n: cs.length, comSpan: cs.filter(c => c.querySelector('span.party-onde[data-party-onde]')).length }; };
+  /* valor fora de {comigo, outra, cidade, caca}: registra UMA vez por valor (fica gravado) */
+  const ondeNovo = v => { if (v == null || v === '' || ONDE_CONHECIDOS.includes(v)) return false; const vs = LS.get('pondeNovos', []) || [];
+    if (!vs.includes(v)) { vs.push(v); LS.set('pondeNovos', vs.slice(-50)); log(`valor novo de party-onde: ${v}`); } return true; };
+  const verificarOndes = () => { for (const e of document.querySelectorAll('.party-slot-card [data-party-onde]')) ondeNovo(String(e.getAttribute('data-party-onde') || '').trim()); };
+  /* v8.1 R9: janela de teste de DPS 'Test build' (botões 'Restart session' / 'Stop test'): o script nunca clica nela nem a fecha; com ela aberta não clica em Teleport */
+  const janelaTestBuild = () => qa('.gump-frame').find(g => /test build/i.test(g.querySelector('.gump-frame-title, .gump-frame-header')?.textContent || '')
+    || [...g.querySelectorAll('button')].some(b => /^(Restart session|Stop test)$/i.test((b.textContent || '').trim()))) || null; // o BOTÃO 'Test build' (que abre a janela) não conta: fica em outra janela
+  const dentroTestBuild = el => { const g = el && el.closest && el.closest('.gump-frame'); return !!g && g === janelaTestBuild(); };
   const emPausa = () => LS.get('pausa.' + nomePersonagem(), 0) > Date.now(); // v5.8.3: faltava (usada em tratarPrompts desde a v5.7.0)
   const ouroAtual = () => { const t = (q('.chrome-id-moeda')?.innerText || '').replace(/[^\d]/g, ''); return t ? +t : null; };
   const classeEfetiva = () => { const n = nomePersonagem(); return classeAtual() || ((LS.get('chars', []).find(c => c.nome === n) || {}).classe || '').toLowerCase() || 'mage'; };
@@ -1142,6 +1172,23 @@
     LS.set('mortes.recente', agora); LS.set('pausa.' + nome, agora + pausaMin * 60e3); LS.set('portao.' + nome, agora); LS.set('pausaSair.' + nome, travaLider || n30 >= 3);
     if (travaLider || n30 >= 3) LS.set('ultimoGrupo', {});
     log(`${simulada ? '[SIMULADA] ' : ''}MORTE (log do jogo): ${nome} morreu para ${monstro || '?'}${xp ? `, -${xp} XP` : ''}${nvAntes ? `, nível ${nvAntes}→${nvDepois}` : ''}. ${lider ? `${nLider} morte(s) no grupo de ${lider} em 1 h` : 'sem grupo'}${travaLider ? ` → saindo e ignorando ${lider} por 6 h` : ''}; ${n30} em 30 min; ${nFam} em ${fam}/12 h${evitaFam ? ' → família evitada por 12 h' : nFam >= limFam && grupoUser ? ' (grupo escolhido por você: família não é evitada)' : ''}${semPropFam ? `; sem grupo próprio em ${fam} por 60 min` : ''}${disjSolo ? '; disjuntor de solo ligado' : ''}; ${solo ? 'sozinho' : `grupo de ${nGrupo}`}; pausa de ${pausaMin} min`);
+    /* v8.1 R8/R3: registro estruturado (mortes.v2, máx. 200) e aprendizado por morte em caçada PRÓPRIA (solo ou grupo aberto pelo script; nunca grupo de terceiros nem seu) */
+    try {
+      const gUsu = !!(grupoUser0 || grupoUser), cds = LS.get('cacaDoScript', {}) || {}, ug = LS.get('ultimoGrupo', {}) || {};
+      const lidero = !lider || semTag(lider) === nome || (cardsGrupo().length ? souLider() : false);
+      const abertoPeloScript = lidero && cds.nome === nome && cds.proprio === true && (+LS.get('proprioAberto.' + nome, 0) || 0) > (ug.t || 0) && agora - (+LS.get('proprioAberto.' + nome, 0) || 0) < 12 * 36e5;
+      const propria = !gUsu && (solo || abertoPeloScript);
+      const euCard = document.querySelector('.party-slot-card.party-eu .party-onde'), area = (euCard ? euCard.textContent : '').trim() || (q('.hunt-trio-area')?.textContent || '').trim() || '';
+      const xpN = +String(xp || '').replace(/[^\d]/g, '') || 0, famL = String(fam || '?').toLowerCase(); // família em minúsculas (agrupa 'Minotaur' e 'minotaur')
+      const reg = { t: agora, nome, familia: famL, monstro: monstro || '', area, tamGrupo: nGrupo, propria, nivel: +nvAntes || nivelPersonagem() || null,
+        difRec: propria && cds.nome === nome ? { dif: cds.dif || null, rec: cds.rec ?? null } : (ug.nome === nome ? { dif: null, rec: ug.rec ?? null } : null),
+        virtudesAtivas: !semProtecao(nome), lider: lider || null, grupoUsuario: gUsu, xp: xpN, simulada: !!simulada };
+      const v2 = LS.get('mortes.v2', []) || []; v2.push(reg); LS.set('mortes.v2', v2.slice(-200));
+      if (nome && propria && famL !== '?' && cfg.vetoAprendeMorte !== false) {
+        if (regrasAgem()) { const vf = LS.get('vetoFam.' + nome, {}) || {}; vf[famL] = agora + 12 * 36e5; LS.set('vetoFam.' + nome, vf); log(`veto aprendido: ${nome} morreu para ${famL}; sem caçada própria de ${famL} por 12 h`); }
+        else logObs('obsAprende.' + nome + '.' + famL, `[obs] teria aprendido veto: ${nome} morreu para ${famL} em caçada própria; sem caçada própria de ${famL} por 12 h`);
+      }
+    } catch (e) { /* registro nunca derruba o tratamento da morte */ }
   };
   const lerMortesLog = async () => {
     const nome = nomePersonagem(); if (!nome) return;
@@ -1631,7 +1678,7 @@
     const ok = q('[data-boss-vitoria-ok]'); if (ok) { ok.click(); vitoriaBoss = Date.now(); log('tela de vitória fechada'); await sleep(400); }
     const bau = q('.boss-bau-fechar'); if (bau) { bau.click(); await sleep(300); }
     /* v5.9.11 (jogo 0.146.11): a janela de morte agora só fecha com OK e mostra em vermelho a peça perdida: registra e fecha (senão ela fica por cima de tudo) */
-    for (const b of qa('button')) { if (!/^OK$/i.test(b.innerText.trim())) continue;
+    for (const b of qa('button')) { if (!/^OK$/i.test(b.innerText.trim()) || dentroTestBuild(b)) continue; // v8.1 R9: nada dentro da janela Test build
       const box = b.closest('[class*=gump],[class*=modal],[class*=dialog],[role=dialog]') || b.parentElement; const tx = (box?.innerText || '').replace(/\s+/g, ' ').trim();
       if (!/morreu|morte|you died|death|died/i.test(tx)) continue;
       /* v6.4: marca a morte AGORA (antes só o log do jogo, ~1 min depois): a Elentari morreu, o script teleportou 1 s depois sem Compassion e ela morreu de novo */
@@ -1640,7 +1687,7 @@
       b.click(); await sleep(400); break; }
 
     for (const b of qa('button')) {
-      if (!/^(Accept|Aceitar)$/.test(b.innerText.trim()) || emPausa()) continue;
+      if (!/^(Accept|Aceitar)$/.test(b.innerText.trim()) || emPausa() || dentroTestBuild(b)) continue; // v8.1 R9
       const ctx = (b.closest('[class*=gump],[class*=hunt],[class*=party],[class*=ask],[class*=lfg]') || b.parentElement).innerText;
       if (/join|party|hunt|grupo|caçada|mystic flame|chama/i.test(ctx) && !/trade|troca|guild|guilda|friend|amigo/i.test(ctx)) {
         b.click(); LS.set('t.aceitouConvite', Date.now()); log('aceitou pedido/convite de grupo'); await sleep(500);
@@ -1652,7 +1699,10 @@
     const semVirtPosMorte = semProtecao() && Date.now() - LS.get('t.ultimaMorte.' + nomePersonagem(), 0) < (cfg.esperaVirtudeMin ?? 10) * 60e3; // v5.9.18: não volta ao líder depois de morrer sem Compassion confirmada
     if (semVirtPosMorte && btnTxt(/^(Teleport|Teleportar)$/) && Date.now() - LS.get('t.logEsperaVirt', 0) > 60e3) { LS.set('t.logEsperaVirt', Date.now()); log(`aguardando Compassion/Spirituality de ${nomePersonagem()} antes de voltar ao líder`); }
     const tp = emPausa() || pertoDoBossTp() || semVirtPosMorte || Date.now() - LS.get('t.morteJanela.' + nomePersonagem(), 0) < 3 * 60e3 ? null : btnTxt(/^(Teleport|Teleportar)$/);
-    if (tp && Date.now() >= LS.get('t.tpPausa', 0)) {
+    /* v8.1 R9: janela 'Test build' aberta (o aviso de teleporte também aparece dentro dela): não clica em Teleport nem fecha a janela; registra 1x/30 min */
+    const testBuild = tp && janelaTestBuild();
+    if (testBuild && Date.now() - LS.get('t.logTestBuild', 0) > 30 * 60e3) { LS.set('t.logTestBuild', Date.now()); log('janela Test build aberta: aguardando'); }
+    if (tp && !testBuild && Date.now() >= LS.get('t.tpPausa', 0)) {
       /* v7.0 (12/12, Minamoto no grupo do Aldren): o disjuntor contava CLIQUES em Teleport, então 4 cliques sem efeito em 30 s abandonavam o grupo que o usuário escolheu e davam 1 h de 'ignorado' ao líder. Agora lê a posição (x, y) antes e depois do clique: só conta como entrada o teleporte que mudou de lugar; clique sem efeito é outro caso. Grupo escolhido pelo usuário nunca é abandonado nem ignorado por esse motivo: o script espera 5 min e tenta de novo. */
       const agora = Date.now(); tpHist = tpHist.filter(t => agora - t < 240e3);
       const meu = grupoDoUsuario(), ld = liderAtual();
@@ -1660,11 +1710,34 @@
         log(`ALERTA: ${nomePersonagem()} ${msg}: saindo do grupo${ld && !ehMeu(ld) ? ` e ignorando ${ld} por 1 h` : ''}`); if (ld && !ehMeu(ld)) { const lr = LS.get('liderRuim', {}); lr[ld] = agora; LS.set('liderRuim', lr); } await sairDaCacaEsperar(); await sairDoGrupo(); LS.set('ultimoGrupo', {}); };
       /* v5.7 disjuntor de ciclo de morte (morre -> volta ao líder -> morre) e v5.8.21 (o jogo encerra a sessão logo depois de entrar): 4 teleportes que mudaram de lugar em 4 min */
       if (tpHist.length >= 4) { tpHist = []; await sair(`voltou ao líder ${ld || '?'} 4 vezes em 4 min (a caçada encerra logo depois de entrar)`); return; }
-      const p0 = posAtual(); tp.click(); await sleep(3000); const p1 = posAtual();
+      const p0 = posAtual();
+      if (!p0 && cfg.tpValidar !== false) {
+        /* v8.1 R1: sem x/y na tela: confirma pelo data-party-onde. No máx. 1 clique por 60 s por personagem; depois do clique espera até ~8 s (1 s por leitura)
+           o líder virar 'comigo' e eu 'caca'. Não virou (ou valor desconhecido / cartões não lidos) = sem efeito. Disjuntor (4 em 4 min) e grupo seu (espera 5 min) como antes. */
+        const nmTp = nomePersonagem() || '-';
+        if (agora - LS.get('t.tpClique.' + nmTp, 0) >= 60e3) {
+          LS.set('t.tpClique.' + nmTp, agora);
+          if (!document.querySelector('.party-slot-card [data-party-onde]')) { try { await abrirGrupo(); } catch (e) { if (estaPausado() || encerrado) throw e; } }
+          const o0 = lerOnde(); verificarOndes();
+          tp.click();
+          let o1 = o0, okTp = false;
+          for (let i = 0; i < 8 && !okTp; i++) { await sleep(1000); o1 = lerOnde(); okTp = o1.lider === 'comigo' && o1.eu === 'caca'; }
+          verificarOndes();
+          const desc = o => `líder ${o.lider || '?'}, eu ${o.eu || '?'}`;
+          if (okTp) { tpSemEfeito = 0; tpHist.push(agora); log(`teleportou para o líder (confirmado: ${desc(o0)} -> ${desc(o1)})`); }
+          else {
+            const naoConf = (o1.lider != null && !ONDE_CONHECIDOS.includes(o1.lider)) || (o1.eu != null && !ONDE_CONHECIDOS.includes(o1.eu)) || o1.lider == null || o1.eu == null;
+            tpSemEfeito++; log(`teleporte para o líder sem efeito (${naoConf ? 'não confirmado: ' : ''}${desc(o1)} depois de 8 s; ${tpSemEfeito} seguido(s))`);
+            if (tpSemEfeito >= 3) { tpSemEfeito = 0; await sair(`3 teleportes seguidos sem efeito para o líder ${ld || '?'}`); return; }
+          }
+        }
+      } else {
+      tp.click(); await sleep(3000); const p1 = posAtual(); // v8.1: caminho antigo (x/y na tela ou tpValidar desligado)
       if (p0 && p1 && p0 === p1) {
         tpSemEfeito++; log(`teleporte para o líder sem efeito (posição ${p0} antes e depois; ${tpSemEfeito} seguido(s))`);
         if (tpSemEfeito >= 3) { tpSemEfeito = 0; await sair(`3 teleportes seguidos sem efeito para o líder ${ld || '?'}`); return; }
       } else { tpSemEfeito = 0; tpHist.push(agora); log(`teleportou para o líder (posição ${p0 || '?'} -> ${p1 || '?'})`); }
+      }
     }
     // janela nova do jogo (nov/2026): "Who to follow?" ao entrar num grupo — sem confirmar, o personagem não entra na caçada
     const seguir = q('.invite-body .invite-yes') || q('button.invite-yes');
@@ -1949,8 +2022,68 @@
      passa a vez a outro personagem livre com energia ou espera na cidade, reavaliando a cada 2 min. Caçada/grupo escolhido por você (grupoUsuario, 'manual', herança) não é mexido. */
   const naListaSemSolo = nome => !!nome && (Array.isArray(cfg.semSolo) ? cfg.semSolo : []).some(n => String(n).trim().toLowerCase() === String(nome).trim().toLowerCase());
   const disjSoloAte = nome => +LS.get('disjSolo.' + nome, 0) || 0;
-  const soloProibido = (nome = nomePersonagem()) => !!nome && (naListaSemSolo(nome) || disjSoloAte(nome) > Date.now());
-  const motivoSemSolo = nome => naListaSemSolo(nome) ? '' : ` (disjuntor de solo até ${new Date(disjSoloAte(nome)).toLocaleTimeString('pt-BR').slice(0, 5)})`;
+  const soloProibido = (nome = nomePersonagem()) => !!nome && (naListaSemSolo(nome) || disjSoloAte(nome) > Date.now() || perfilSemSolo(nome)); // v8.1 R4: + perfil (mago/arqueiro) com as regras ligadas
+  const motivoSemSolo = nome => naListaSemSolo(nome) ? '' : disjSoloAte(nome) > Date.now() ? ` (disjuntor de solo até ${new Date(disjSoloAte(nome)).toLocaleTimeString('pt-BR').slice(0, 5)})` : perfilSemSolo(nome) ? ` (perfil ${perfilDe(nome).papel}: sem caçada própria)` : '';
+  /* ===== v8.1 REGRAS DE CAÇADA PRÓPRIA (R2 veto, R3 aprendizado por morte, R4 perfis, R5 pausa pós-morte, R6 modo observação) =====
+     Valem SÓ para caçada própria aberta pelo script (abrirGrupoProprio / melhorCaca). Não mexem em: grupo de outros players, grupo/caçada escolhido por você, caçada fixa (cfg.cacaFixa), boss.
+     Modo observação (padrão na v8.1): nada muda no jogo; só registra '[obs] teria vetado ...' / '[obs] teria esperado ...' (1x/10 min por motivo). */
+  const regrasAgem = () => cfg.modoObservacao === false;
+  const logObs = (chave, msg) => { const k = 't.obs.' + chave; if (Date.now() - LS.get(k, 0) < 10 * 60e3) return; LS.set(k, Date.now()); log(msg); };
+  const VETO_GRUPOS = { dragoes: ['drake', 'dragon', 'wyrm', 'wyvern'], lancadores: ['mage', 'lich', 'daemon', 'shaman', 'necromancer', 'sorcerer', 'wizard', 'spectre'], gargoyles: ['gargoyle'] };
+  const grupoDoTermo = t => Object.keys(VETO_GRUPOS).find(g => VETO_GRUPOS[g].includes(t)) || t;
+  const vetoCfg = () => { const v = cfg.vetoCacadaPropria; if (v === false) return { ativo: false, familias: [] }; const o = { ...DEFAULTS.vetoCacadaPropria, ...(v && typeof v === 'object' ? v : {}) }; if (v === true) o.ativo = true; return o; };
+  /* lista de termos {termo, grupo}: cfg.vetoCacadaPropria.familias (lista de termos ou objeto grupo -> termos) + extras do perfil do personagem */
+  const termosVeto = nome => { const f = vetoCfg().familias, out = [];
+    if (Array.isArray(f)) for (const t of f) { const x = String(t || '').trim().toLowerCase(); if (x) out.push({ termo: x, grupo: grupoDoTermo(x) }); }
+    else if (f && typeof f === 'object') for (const [g, ts] of Object.entries(f)) for (const t of (Array.isArray(ts) ? ts : [ts])) { const x = String(t || '').trim().toLowerCase(); if (x) out.push({ termo: x, grupo: g }); }
+    if (cfg.perfisAtivo !== false) for (const t of (perfilDe(nome).veto || [])) { const x = String(t || '').trim().toLowerCase(); if (x) out.push({ termo: x, grupo: 'perfil' }); }
+    return out; };
+  const casaTermo = (textos, termos) => { for (const tx of textos) { const l = String(tx || '').toLowerCase(); if (!l) continue; const h = termos.find(t => l.includes(t.termo)); if (h) return { ...h, texto: String(tx).trim() }; } return null; };
+  /* R3: famílias vetadas por morte em caçada própria (por personagem, 12 h) */
+  const vetoFamDe = nome => { const v = LS.get('vetoFam.' + nome, {}) || {}, agora = Date.now(); return Object.keys(v).filter(f => v[f] > agora); };
+  /* textos da caçada candidata: família, card, texto do card na lista ('Drake ★ Destard') e criaturas que nascem até a dificuldade (lidas no '?': mobsCard) */
+  const textosCaca = (fam, card, dif) => { const el = card ? document.querySelector(`.hunt-card[data-monstro="${card}"]`) : null, di = DIFS.indexOf(dif || 'trivial');
+    const mobs = ((card && LS.get('mobsCard', {})[card]) || []).filter(c => DIFS.indexOf(c.dif) <= (di < 0 ? 0 : di)).map(c => c.nome);
+    return [fam, card, el ? (el.innerText || el.textContent || '').replace(/\s+/g, ' ') : '', ...mobs]; };
+  /* motivo do veto (R2 + R3) de uma caçada própria candidata; null = permitida. Não olha se as regras estão agindo (quem chama decide). */
+  const motivoVeto = (fam, card, dif, nome = nomePersonagem()) => {
+    const vc = vetoCfg();
+    if (vc.ativo !== false) { const h = casaTermo(textosCaca(fam, card, dif), termosVeto(nome)); if (h) return { chave: 'veto.' + h.grupo, grupo: h.grupo, termo: h.termo, msg: `${card || fam} (família ${h.grupo}: ${h.termo})` }; }
+    if (cfg.vetoAprendeMorte !== false) { const lf = vetoFamDe(nome).find(f => f === String(fam || '').toLowerCase() || textosCaca(fam, card, dif).some(t => String(t || '').toLowerCase().includes(String(f).toLowerCase()))); if (lf) return { chave: 'vetoAprendido.' + lf, grupo: 'aprendido', termo: lf, msg: `${card || fam} (família ${lf}: morte em caçada própria nas últimas 12 h)` }; }
+    const vs = (LS.get('vetoSpawn.' + nome, {}) || {})[card]; if (vs && vs.ate > Date.now() && DIFS.indexOf(dif) >= vs.di && vc.ativo !== false) return { chave: 'veto.' + vs.grupo, grupo: vs.grupo, termo: vs.termo, msg: `${card} (família ${vs.grupo}: ${vs.termo} nasce na caçada)` };
+    return null; };
+  /* R4 PERFIS: cfg.perfis[nome] ou inferido pela classe (personagem atual ou LS chars). Sem classe conhecida = sem regra de perfil. */
+  const classeDe = nome => { const c = (nome === nomePersonagem() ? classeAtual() : '') || ((LS.get('chars', []) || []).find(x => x && x.nome === nome) || {}).classe || ''; return String(c).toLowerCase(); };
+  const perfilDe = nome => { const p = (cfg.perfis && typeof cfg.perfis === 'object' && cfg.perfis[nome]) || {}, cl = classeDe(nome);
+    const papel = p.papel || (/mage|mago/.test(cl) ? 'mago' : /ranger|archer|arqueiro/.test(cl) ? 'arqueiro' : /warrior|guerreir|tank/.test(cl) ? 'tank' : null);
+    const podeSolo = typeof p.podeSolo === 'boolean' ? p.podeSolo : papel ? !['mago', 'arqueiro', 'boss'].includes(papel) : true;
+    return { papel, podeSolo, veto: Array.isArray(p.veto) ? p.veto : [], aceitaGrupoDesconhecido: p.aceitaGrupoDesconhecido !== false, configurado: !!cfg.perfis?.[nome] }; };
+  const perfilSemSoloBase = nome => !!nome && cfg.perfisAtivo !== false && !perfilDe(nome).podeSolo;
+  const perfilSemSolo = nome => regrasAgem() && perfilSemSoloBase(nome); // só age com o modo observação desligado
+  /* guerreiro (tank) sozinho ou em grupo < 3: caçada própria só com recomendado <= nível - 5 */
+  const tetoPerfil = (nivel, nome = nomePersonagem()) => cfg.perfisAtivo !== false && perfilDe(nome).papel === 'tank' && tamanhoGrupo() < 3 ? nivel - 5 : Infinity;
+  /* R5: pausa pós-morte (não soma com a pausa de 2 min existente: as duas contam da mesma morte) */
+  const pausaPosMorteRestante = nome => { const min = +cfg.pausaPosMorteMin || 0; if (min <= 0) return 0; const t = +LS.get('t.ultimaMorte.' + nome, 0) || 0; return Math.max(0, t + min * 60e3 - Date.now()); };
+  /* R2 (b): criaturas que nascem, lidas na janela da caçada escolhida ('Troll ×1 Ogre ×3 Cyclops ×3') */
+  const janelaCacaEl = () => q('.hunt-gump') || q('[data-hunt-abas]')?.closest('.gump-frame') || q('[data-hunt-abas]') || null;
+  const lerSpawnJanela = () => { const j = janelaCacaEl(); if (!j) return null; const t = (j.innerText || j.textContent || '').replace(/\s+/g, ' ');
+    const out = [...t.matchAll(/([A-Z][A-Za-z'-]*(?: [A-Z][A-Za-z'-]*){0,3})\s*[×xX]\s?(\d+)/g)].map(m => m[1].trim()).filter(n => !/^(XP|Level)$/i.test(n)); return out.length ? [...new Set(out)] : null; };
+  /* antes de abrir a caçada própria: R5, R4 e R2/R3 na melhor candidata. Agindo: bloqueia/filtra e registra; observando: só '[obs] ...'. true = pode seguir */
+  const regrasAntesDeAbrir = async (nivel, comGrupo) => {
+    const nome = nomePersonagem(); if (!nome || cfg.cacaFixa?.monstro || cacaSoloDoUsuario(nome) || noBoss) return true; // caçada fixa / escolhida por você / boss: absolutos
+    const agir = regrasAgem();
+    { const r = pausaPosMorteRestante(nome); if (r > 0) { const msg = `${nome} morreu há ${Math.max(0, Math.round((Date.now() - LS.get('t.ultimaMorte.' + nome, 0)) / 60e3))} min: sem nova caçada própria por ${+cfg.pausaPosMorteMin} min`;
+      if (agir) { logObs('pausaMorte.' + nome, `pausa pós-morte: ${msg}`); return false; } logObs('obsPausa.' + nome, `[obs] teria esperado: ${msg}`); } }
+    if (!agir && perfilSemSoloBase(nome) && !comGrupo) logObs('obsPerfil.' + nome, `[obs] teria esperado: ${nome} (perfil ${perfilDe(nome).papel}) não abre caçada própria; procuraria grupo, passaria a vez ou esperaria`);
+    const livre = melhorCaca(nivel, true); // o que seria escolhido sem as regras novas
+    if (livre && !livre.fixa) {
+      const v = motivoVeto(livre.fam, livre.card, livre.dif, nome), tp = tetoPerfil(nivel, nome), acimaTeto = livre.rec != null && livre.rec > tp;
+      if (v) { if (agir) logObs(v.chave, `veto: não abro caçada própria de ${v.msg}`); else logObs('obs.' + v.chave, `[obs] teria vetado ${v.msg}: não abriria caçada própria`); }
+      if (acimaTeto) { const m = `${livre.card}/${livre.dif} (rec ${livre.rec} > nível ${nivel} - 5; ${nome} tank com grupo < 3)`; if (agir) logObs('perfilTeto.' + nome, `perfil: não abro caçada própria ${m}`); else logObs('obsTeto.' + nome, `[obs] teria vetado ${m}`); }
+      if (agir && (v || acimaTeto) && !melhorCaca(nivel)) { logObs('vetoSemOpcao.' + nome, `veto: nenhuma caçada própria permitida para ${nome} no nível ${nivel}`); falhas = 0; await semGrupoSemSolo(nome); return false; }
+    }
+    return true; };
+
   /* caçada própria/sozinha que VOCÊ escolheu: pausou, abriu e retomou (grupoUsuario com proprio), 'caçada aberta à mão' ou grupo seu herdado */
   const cacaSoloDoUsuario = (nome = nomePersonagem()) => { if (!nome) return false; const gu = LS.get('grupoUsuario', null), man = LS.get('manual', {}) || {}, h = LS.get('herdarGrupo', null);
     return (!!gu && gu.nome === nome && Date.now() - gu.t < 12 * 36e5 && (gu.proprio || grupoDoUsuario())) || (man.nome === nome && Date.now() < (man.ate || 0)) || (!!h && h.usuario && Date.now() - h.t < 30 * 60e3 && emGrupo() && liderAtual() === h.lider); };
@@ -2007,9 +2140,10 @@
     if (cfg.trocarPersonagem !== false && chars.length > 1 && chars.some(livre) && !janelaBoss() && !grupoDoUsuario() && Date.now() - LS.get('ultimaTroca', 0) > (cfg.intervaloTroca || 3) * 60e3) {
       LS.set('escolher', true); LS.set('ultimaTroca', Date.now()); try { if (cacando()) await sairDaCacaEsperar(); } catch (e) { if (estaPausado() || encerrado) throw e; } await sairDoPersonagem(); }
   };
-  const abrirGrupoProprio = async (nivel, comGrupo = false) => {
+  const abrirGrupoProprio = async (nivel, comGrupo = false, tentVeto = 0) => {
     if (soloProibido() && !comGrupo && !cacaSoloDoUsuario()) { const nm = nomePersonagem(); if (Date.now() - LS.get('t.logSemSoloProprio.' + nm, 0) > 10 * 60e3) { LS.set('t.logSemSoloProprio.' + nm, Date.now()); log(`${nm} não caça sozinho${motivoSemSolo(nm)}: não abro caçada própria`); } return false; } // v7.7
     if (semProprio()) { if (Date.now() - LS.get('t.logSemProprio', 0) > 10 * 60e3) { LS.set('t.logSemProprio', Date.now()); log(`${nomePersonagem()}: grupo próprio suspenso (disjuntor, até ${new Date(LS.get('semProprio.' + nomePersonagem(), 0)).toLocaleTimeString('pt-BR').slice(0, 5)}): só grupos de outros`); } return false; } // v7.3
+    if (!(await regrasAntesDeAbrir(nivel, comGrupo))) return false; // v8.1 R2/R3/R4/R5 (modo observação: só registra)
     if (!melhorCaca(nivel)) { if (Date.now() - LS.get('t.logSemCaca', 0) > 10 * 60e3) { LS.set('t.logSemCaca', Date.now()); log(`sem caçada própria adequada${bestiarioPronto() ? '' : ' (bestiário vazio: tento ler de novo em 5 min)'}`); } return false; }
     if (!(await abrirCaca())) { log('não consegui abrir a janela de caça'); return false; }
     q('.hunt-aba[data-hunt-aba=mobs]')?.click(); await sleep(500);
@@ -2032,6 +2166,13 @@
     q('[data-passo-trocar="2"]')?.click(); await sleep(400);
     try { await lerDifInfo(); } catch (e) { if (estaPausado()) throw e; } // v5.9.16
     q(`.hunt-nivel[data-nivel="${alvo.dif}"]`)?.click(); await sleep(700);
+    /* v8.1 R2 (b): ANTES de confirmar, lê na janela as criaturas que nascem ('Troll ×1 Ogre ×3'); termo vetado = não abre (agindo: volta, marca a caçada por 12 h e tenta a próxima, até 3) */
+    if (!alvo.fixa && !cacaSoloDoUsuario() && vetoCfg().ativo !== false) { const nm = nomePersonagem(), sp = lerSpawnJanela(), h = sp && casaTermo(sp, termosVeto(nm));
+      if (h) { const msg = `${alvo.card}/${alvo.dif} (família ${h.grupo}: ${h.texto} nasce na caçada)`;
+        if (regrasAgem()) { const vs = LS.get('vetoSpawn.' + nm, {}) || {}; vs[alvo.card] = { di: DIFS.indexOf(alvo.dif), ate: Date.now() + 12 * 36e5, grupo: h.grupo, termo: h.termo }; LS.set('vetoSpawn.' + nm, vs);
+          logObs('veto.' + h.grupo, `veto: não abro caçada própria de ${msg}`); q('[data-passo-trocar="1"]')?.click(); await sleep(400);
+          return tentVeto < 2 ? abrirGrupoProprio(nivel, comGrupo, tentVeto + 1) : false; }
+        logObs('obs.veto.' + h.grupo, `[obs] teria vetado ${msg}: não abriria caçada própria`); } }
     let faixa = null; const jaPublica = qa('button').some(b => /cancel/i.test(b.innerText) && /p[úu]blic/i.test(b.innerText));
     if (!jaPublica) {
       const pub = qa('button').find(b => /p[úu]blic/i.test(b.innerText) && !/cancel/i.test(b.innerText) && !b.classList.contains('hunt-aba'));
@@ -2044,7 +2185,7 @@
     }
     const start = q('.hunt-start'); if (start) { start.click(); await sleep(1500); }
     try { await ajustarLoot(true); } catch (e) { if (estaPausado() || encerrado) throw e; } // v7.1: a janela da caçada já está aberta: aplica o filtro de loot na caçada nova
-    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now() }); LS.set('proprioAberto.' + nomePersonagem(), Date.now()); // v7.3
+    LS.set('cacaDoScript', { fam: alvo.fam, nome: nomePersonagem(), t: Date.now(), dif: alvo.dif, rec: alvo.rec, proprio: true }); LS.set('proprioAberto.' + nomePersonagem(), Date.now()); // v7.3; v8.1: dif/rec/proprio para o registro de mortes (mortes.v2)
     LS.set('t.trocarParaGrupo', Date.now()); // v5.9.18: o relógio dos 15 min começa ao abrir (saía 3 s depois de abrir a caçada da missão)
     log(`abriu grupo público: ${alvo.card} / ${alvo.dif}${alvo.missao ? ' [missão da guilda]' : ''} (rec ${alvo.rec}${alvo.recJogo != null ? `, jogo ${alvo.recJogo}` : ''}, você ${nivel})${faixa && (faixa.min || faixa.max) ? ` faixa ${faixa.min || '-'}–${faixa.max || '-'}` : ''}`);
     return true;
@@ -2133,6 +2274,9 @@
       if (!g) { g = await escolherGrupoTodas(nivel, false, true); if (g) g.amplo = true; if (g) log('busca ampla: nenhum grupo no nível ideal, aceitando um mais fácil antes de caçar sozinho'); } // v5.8.22: caçar sozinho é o último recurso
       if (!g && semSoloCc) { g = await escolherGrupoTodas(nivel, false, 2); if (g) { g.amplo = true; log(`busca ampla (não caça sozinho): ${nomeCc} aceita o grupo de ${g.lider} (${g.monstro}/${g.dif} rec ${g.rec ?? '?'}, ${g.n}/${g.lim})`); } } // v7.7
       // v5.9.2: qualquer grupo (mesmo a 2) vale mais que caçar sozinho: a regra da v5.9.1 (abrir a própria se rendesse mais) saiu
+      /* v8.1 R4: perfil com aceitaGrupoDesconhecido: false só entra em grupo de personagem seu, amigo, guilda ou herdado/escolhido por você (padrão: aceita) */
+      if (g && cfg.perfisAtivo !== false && !perfilDe(nomeCc).aceitaGrupoDesconhecido && !(g.meu || g.amigo || g.daGuilda || g.herdado || g.usuario)) {
+        if (regrasAgem()) { logObs('perfilDesc.' + nomeCc, `perfil: ${nomeCc} não entra em grupo de desconhecido (${g.lider})`); g = null; } else logObs('obsPerfilDesc.' + nomeCc, `[obs] teria esperado: ${nomeCc} não entraria no grupo de desconhecido ${g.lider} (perfil)`); }
       if (g) {
         g.botao.click(); pedidos.set(g.lider, Date.now());
         pedidoPendente = { lider: g.lider, t: Date.now() };
@@ -2308,7 +2452,8 @@
     if (encerrado || estaPausado()) return 0;
     if (Date.now() - ultimaEntrada < ENTRADA_USUARIO_MS) return 0;
     let n = 0;
-    for (const g of document.querySelectorAll('.gump-frame')) { if (antes.has(g) || janelasDoUsuario.has(g) || !JANELAS_DO_SCRIPT.test(g.className) || /party|chat|hud|hunt-gump|changelog/.test(g.className)) continue; const x = g.querySelector('.gump-frame-close'); if (x) { x.click(); n++; } }
+    const tb = janelaTestBuild(); // v8.1 R9: a janela Test build nunca é fechada pelo script
+    for (const g of document.querySelectorAll('.gump-frame')) { if (g === tb || antes.has(g) || janelasDoUsuario.has(g) || !JANELAS_DO_SCRIPT.test(g.className) || /party|chat|hud|hunt-gump|changelog/.test(g.className)) continue; const x = g.querySelector('.gump-frame-close'); if (x) { x.click(); n++; } }
     return n;
   };
   /* v5.9.27: grupo em que o personagem entrou SEM ser pelo script (você clicou, sem pausar) = escolhido por você.
@@ -2328,6 +2473,39 @@
     } catch {}
   };
   /* ===== TICK ===== */
+  /* v8.1 R7 SENTINELAS DE LEITURA: 1x/min confere se o que o script lê ainda existe quando deveria existir. Faltando por 3+ min seguidos: ALERTA (1x/h por item;
+     mesmo caminho de ALERTA/webhook). Estado em __uoAuto.saude(). Itens: cartões do grupo com data-party-onde (com cartões na tela), lista de monstros da janela HUNT
+     (aba NEW HUNT aberta, sem caçada escolhida), energia ([data-party-energia] nos cartões ou o tempo de energia do retrato). */
+  let ultSentinela = 0;
+  const abaMobsAtiva = () => { const a = q('.hunt-aba[data-hunt-aba=mobs]'); if (!a) return false; return /(^|\s)(ativ\w*|active|is-on|is-active|selected|on)(\s|$)/i.test(a.className || '') || a.getAttribute('aria-selected') === 'true' || a.getAttribute('aria-pressed') === 'true'; };
+  const checarSentinelas = () => {
+    const agora = Date.now(), st = LS.get('sentinelas', {}) || {}, nome = nomePersonagem();
+    const cs = [...document.querySelectorAll('.party-slot-card')].filter(c => c.querySelector('strong'));
+    const itens = {
+      'cartões do grupo (data-party-onde)': { aplicavel: cs.length > 0, ok: cs.length > 0 && cs.every(c => c.querySelector('span.party-onde[data-party-onde]')) },
+      'lista de monstros da janela HUNT': { aplicavel: !!q('[data-hunt-abas]') && abaMobsAtiva() && !cacando() && !q('[data-hunt-escolhido]'), ok: !!document.querySelector('.hunt-card[data-monstro]') },
+      'energia': { aplicavel: !!nome, ok: !!document.querySelector('[data-party-energia]') || !!document.querySelector('.chrome-id-energia-tempo') },
+    };
+    verificarOndes(); // valores novos de data-party-onde (registro 1x por valor)
+    for (const [k, v] of Object.entries(itens)) {
+      const e = st[k] || {}; e.aplicavel = v.aplicavel; e.ultimaChecagem = agora;
+      if (!v.aplicavel || v.ok) { if (v.aplicavel) e.ultimoOk = agora; e.falhaDesde = null; e.ok = v.aplicavel ? true : null; }
+      else { e.ok = false; e.falhaDesde = e.falhaDesde || agora;
+        if (agora - e.falhaDesde >= 3 * 60e3 && agora - (e.alertou || 0) >= 36e5) { e.alertou = agora; log(`ALERTA: leitura ${k} falhou há ${Math.round((agora - e.falhaDesde) / 60e3)} min (o jogo mudou a tela?)`); } }
+      st[k] = e; }
+    LS.set('sentinelas', st); return st;
+  };
+  const saude = () => { const st = LS.get('sentinelas', {}) || {}, out = {};
+    for (const [k, e] of Object.entries(st)) out[k] = { estado: e.aplicavel === false ? 'não se aplica agora' : e.ok === false ? `falhando há ${Math.round((Date.now() - (e.falhaDesde || Date.now())) / 60e3)} min` : 'ok', ...e };
+    return { versao: VERSAO, sentinelasLigadas: cfg.sentinelas !== false, modoObservacao: cfg.modoObservacao !== false, itens: out, valoresNovosPartyOnde: LS.get('pondeNovos', []) || [] }; };
+  /* v8.1 R8: resumo curto das mortes registradas em mortes.v2 */
+  const resumoMortes = (dias = 3) => {
+    const lim = Date.now() - (+dias || 3) * 864e5, l = (LS.get('mortes.v2', []) || []).filter(x => x && x.t >= lim && !x.simulada);
+    if (!l.length) return `mortes (${dias} dias): nenhuma registrada`;
+    const conta = f => { const m = {}; for (const x of l) { const k = f(x) || '?'; m[k] = (m[k] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', '); };
+    const prop = l.filter(x => x.propria).length, xp = l.reduce((a, x) => a + (+x.xp || 0), 0);
+    return `mortes (${dias} dias): ${l.length} | por personagem: ${conta(x => x.nome)} | por família: ${conta(x => x.familia)} | caçada própria ${Math.round(prop * 100 / l.length)}% (${prop}) x terceiros/grupo ${Math.round((l.length - prop) * 100 / l.length)}% (${l.length - prop}) | perda de XP somada: ${xp.toLocaleString('pt-BR')}`;
+  };
   const tick = async () => {
     if (encerrado) return; // v7.1: cópia substituída por outra mais nova
     ultimoTick = Date.now();
@@ -2364,6 +2542,7 @@
       if (nome && Date.now() - LS.get('t.tickets', 0) > 60e3) { LS.set('t.tickets', Date.now()); try { lerTickets(); } catch {} }
       if (nome) { try { await avisoTicketsBoss(); } catch (e) { if (e && e.message === 'pausado') throw e; } } // v7.8: aviso de ticket ~60 min antes do boss
       if (nome) { try { registrarEnergia(nome); } catch {} } // v8.0: energia conhecida por personagem (escolha da troca)
+      if (nome && cfg.sentinelas !== false && Date.now() - ultSentinela >= 60e3) { ultSentinela = Date.now(); try { checarSentinelas(); } catch {} } // v8.1 R7: 1x/min
       if (nome && (LS.get('energiaLog', {}).n !== nome || Date.now() - LS.get('energiaLog', {}).t > 60 * 60e3) && energiaMin() != null) { LS.set('energiaLog', { n: nome, t: Date.now() }); log(`energia de ${nome}: ${Math.floor(energiaMin() / 60)}h${String(energiaMin() % 60).padStart(2, '0')}`); } // v5.9.18: para medir gasto e recarga
       { const nvAtual = nivelPersonagem(); if (nome && nvAtual) { const cs = LS.get('chars', []), c = cs.find(x => x.nome === nome); if (c && c.nivel !== nvAtual) { c.nivel = nvAtual; LS.set('chars', cs); } } } // v5.8: o ranking do boss usa o nível de agora, não o da última tela de personagens
       try { registrarXP(); const falta = autochecar(); if (falta) badge(`⚠ jogo mudou? faltando: ${falta.join(', ')}`); } catch (e) { /* medição nunca derruba o loop */ }
@@ -2735,7 +2914,7 @@
     version: VERSAO, // v5.9.21: lia '5.9.17' fixo; v7.1: VERSAO (compara cópias duplicadas)
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
-    set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); },
+    set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); if (n && Object.prototype.hasOwnProperty.call(n, 'modoObservacao')) log(`v8.1: modo observação ${cfg.modoObservacao === false ? 'DESLIGADO: veto, perfis, pausa pós-morte e aprendizado por morte agem de verdade' : 'ligado: essas regras só registram [obs]'}`); },
     start() { encerrado = false; if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 30) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); log('ativo'); } }, // v7.1: 'ativo' só quando liga de fato (cópia duplicada religando não repete)
     async trocar(nome) { /* v6.2: __uoAuto.trocar('ZERO') sai do personagem atual e entra com o escolhido */ if (!nome) return 'informe o nome'; LS.set('forcar', nome); LS.set('ativo', nome); LS.set('ultimaTroca', Date.now()); log(`troca pedida pelo usuário: ${nome}`); try { await sairDaCacaEsperar(); } catch {} await sairDoPersonagem(); return 'ok'; },
     pausar() { LS.set('pausado', true); try { LS.set('pausaEstado', { t: Date.now(), cacando: !!cacando(), nome: nomePersonagem() }); } catch {} /* v7.7 */ log('pausado pelo usuário'); badge('⏸ pausado (clique para retomar)'); },
@@ -2744,6 +2923,7 @@
     dias: () => LSD.get('dias', []), _workersProntos: () => workersProntos(), _lerReparo: () => lerReparoTooltips(), espaco: () => { const t = Object.keys(localStorage).map(k => [k, (localStorage.getItem(k) || '').length]); const nosso = t.filter(([k]) => k.startsWith('uoAuto.')).reduce((a, [, n]) => a + n, 0), total = t.reduce((a, [, n]) => a + n, 0); console.table(t.filter(([k]) => k.startsWith('uoAuto.')).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, n]) => ({ chave: k, kb: +(n / 512).toFixed(1) }))); return { scriptKB: Math.round(nosso / 512), totalKB: Math.round(total / 512) }; }, podar: podarArmazenamento, _grupo: () => ({ tamanho: tamanhoGrupo(), lider: liderAtual(), souLider: souLider(), emGrupo: emGrupo() }), sessoes: (n) => sessoesDe(n), xpHora: (f, d, p = true) => xpHora(f, d, p), _lerTip: t => lerTipSessoes(t), _lerCriaturas: t => lerTipCriaturas(t), _soloEvita: (f, d, c) => soloEvita(f, d, c), coletarSessoes,
     stop() { encerrado = true; if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; }, // v7.1: marca 'encerrado' (o ciclo em andamento sai)
     _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i, o) => vestirDaMochila(n, i, o), _cliqueReal: el => cliqueReal(el), _fecharJanelas: antes => fecharJanelasDoScript(antes || new Set()), _ultimaEntrada: () => ultimaEntrada, _abrirMochila: () => abrirMochila(), _vestirUlt: () => vestirDaMochila.ult, _verificarEquip: () => verificarEquipamento(), _cuidarEquip: n => cuidarEquipamento(n || nomePersonagem()), _morteTs: n => morteTs(n), _semEquipAtivo: n => semEquipAtivo(n), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), _lerEquip: () => lerEquipamento(), _faltaConhecida: n => faltaConhecida(n), _leituraInvalida: nomes => motivoLeituraInvalida(nomes), _avisoTickets: () => avisoTicketsBoss(), _outrosDisponiveis: n => outrosDisponiveis(n), _soltarHover: el => soltarHover(el), // v7.8
+    resumoMortes: (dias = 3) => resumoMortes(dias), saude: () => saude(), _sentinelas: () => checarSentinelas(), _lerOnde: () => lerOnde(), _testBuild: () => !!janelaTestBuild(), _motivoVeto: (f, c, d, n) => motivoVeto(f, c, d, n || nomePersonagem()), _perfil: n => perfilDe(n || nomePersonagem()), _regrasAbrir: (nv, g) => regrasAntesDeAbrir(nv, !!g), _lerSpawn: () => lerSpawnJanela(), _melhorCacaSemRegras: n => melhorCaca(n, true), // v8.1
     xp: resumoXP, resumo: (dias = 3) => resumoDias(dias), resumoHoras: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
     async testarWebhook() { /* v7.3 */ const r = await enviarWebhook(`[uoAuto] teste do aviso externo (v ${VERSAO}) ${new Date().toLocaleString('pt-BR')}`); log(`webhook: teste ${r.ok ? (r.opaco ? 'enviado (sem confirmação: resposta bloqueada pelo CORS)' : 'enviado') : 'falhou: ' + r.erro}`); return r; },
