@@ -4,6 +4,26 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.3 (20/12)
+
+Leitura do painel DOOM GAUNTLET na VIP (20/12 20:25): "Server time: 20:25 GMT-3 Artifact chance: 3.08% ? 04:00 1 08:00 5 12:00 1 16:00 0 20:00 1 00:00 4/5" = tickets de cada boss
+(04h:1, 08h:5, 12h:1, 16h:0, 20h:1) e o **Dark Father às 00:00** com 4/5 (falta o ticket das 16h). O script tinha `HORA_DF = 16` (v5.9.18): às 16h exigia 5/5, ninguém tinha, ninguém
+entrava no boss das 16h e o ticket das 16h nunca vinha (ciclo, 'faz dias que não entro no boss das 16h'); às 00h escolhia sem olhar tickets; e o aviso da v7.8 dava ALERTA para toda hora de boss.
+- **hora do Dark Father lida do jogo (R1)**: `horaDF()` lê o painel (`.boss-gauntlet`/`.boss-aviso`/`[data-boss-aviso]`/`.boss-info`…): o item com valor 'N/5' é o DF; guarda em `uoAuto.bossDF.hora`
+  (log 'Dark Father: hora lida do painel do boss = 00:00' quando muda). Sem o painel: último valor guardado; sem ele, 0 (meia-noite). Hora 0 tratada como valor (sem `||`/falsy);
+  a decisão usa `proximoBossH()` (às 23:59:30 a janela já é do boss das 00h).
+- **bosses das 04/08/12/16/20h (R2)**: entram sempre com o de maior nível com energia (nível mínimo etc. como antes), sem olhar tickets: é entrar neles que dá o ticket.
+- **boss das 00h / Dark Father (R3)**: só vai quem tem 5/5; entre esses, o de maior nível (mesmo que não seja o maior da conta). Ninguém com 5/5 conhecido: ninguém sai da caçada
+  ('Dark Father: nenhum personagem com 5/5 tickets conhecido …', 1x/30 min) e o personagem logado não tenta entrar (com o painel aberto relê os tickets antes de decidir;
+  tickets desconhecidos e ninguém da conta com 5/5: 'Dark Father: tickets de X desconhecidos e ninguém da conta com 5/5 conhecido: não entro').
+- **aviso antecipado (R4)**: o aviso/ALERTA de ticket da v7.8 vale só para a hora do DF. Nova linha informativa (não é ALERTA), 1x/h por personagem, quando o painel mostra hora de boss
+  com 0 ticket: 'tickets de boss de X: faltam 1 (16:00); entrar nesse boss dá o ticket. Dark Father às 00:00 com 4/5'.
+- **leitura de tickets (R5)**: `lerTickets` continua lendo `[data-boss-df-tickets]` (prioridade; sem ele usa o 'N/5' do painel) e grava também, por personagem, `tickets[nome].porHora`
+  ({ 4: 1, 8: 5, 12: 1, 16: 0, 20: 1 }) e `tPorHora`. `ticketsDF` não mudou.
+
+API `window.__uoAuto`: mesmas chaves da v8.2 e novas (`_horaDF`, `_lerPainelBoss`; lista em tests/api-v83.json).
+Sem venda, descarte, banco ou distribuição de pontos; sem clicar em 'Test build'; grupos escolhidos por você continuam absolutos.
+
 ## v8.2 (20/12)
 
 Pedido do usuário (20/12 08:08): "Se não tem uma hunt boa, ele pode abrir uma Terathan easy, isso ele aguenta sozinho. Magos aguentam isso sozinho, especialmente se chamar um char da conta suporte (ZeMarreta ou ZERO) junto."

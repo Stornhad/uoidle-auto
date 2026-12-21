@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      8.2
+// @version      8.3
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -21,13 +21,14 @@
      Console: window.__uoAuto (version, set, pausar, retomar, resumo, resumoHoras, resumoMortes, saude, testarWebhook, tick, simularMorte, lerMortes, lerEquipamento...).
      v8.1: regras de caçada própria (veto, perfis, pausa pós-morte, aprendizado por morte) em MODO OBSERVAÇÃO por padrão: __uoAuto.set({ modoObservacao: false }) liga.
      v8.2: exceção 'Terathan easy' (mago/arqueiro sem grupo abre caçada própria pública só de Terathan easy; mesma chave do modo observação) e reavaliação imediata ao recuperar a proteção.
+     v8.3: o Dark Father é o boss das 00:00 (hora lida do painel do Doom Gauntlet, item 'N/5'); os bosses das 04/08/12/16/20h entram sempre, sem exigir tickets.
      Índice de seções (banners "===== NOME =====" ao longo do arquivo, na ordem em que aparecem):
        CONFIGURAÇÃO · LEITURA DO JOGO (bestiário e XP esperado) · UTILITÁRIOS · LEITURA DO JOGO (janelas e menus) · REPARO / REABASTECIMENTO ·
        ROTINAS (correio, diária, Prey) · LEITURA DO JOGO (guilda) · TROCA DE PERSONAGEM · LEITURA DO JOGO (wiki) · MORTE E PROMPTS ·
        EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
        TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
        TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.2';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.3';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -379,10 +380,49 @@
     return { h: g('hour') % 24, m: g('minute'), s: g('second') };
   };
   const HORAS_BOSS = [0, 4, 8, 12, 16, 20];
-  const HORA_DF = 16; // v5.9.18: Dark Father precisa de 1 ticket de cada um dos 5 bosses
+  /* v8.3: o Dark Father é o boss das 00:00, não das 16h (painel DOOM GAUNTLET em 20/12 20:25: "Server time: 20:25 GMT-3 Artifact chance: 3.08% ? 04:00 1 08:00 5 12:00 1 16:00 0
+     20:00 1 00:00 4/5"; log de 17/12 23:59:31 'entrando no Dark Father'). Com HORA_DF = 16 o script exigia 5/5 às 16h, ninguém entrava no boss das 16h e o ticket das 16h nunca vinha.
+     Agora a hora vem do painel: o item com valor 'N/5' é o Dark Father; os outros ('HH:00 N') são os tickets que o personagem tem de cada boss.
+     Sem o painel na tela: último valor lido (LS bossDF.hora); sem ele, 0 (meia-noite). Cuidado: 0 é hora válida (nada de '||' nem teste de falsy). */
+  const HORA_DF_PADRAO = 0;
+  const textoComEspacos = el => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), p = []; let n; while ((n = w.nextNode())) p.push(n.nodeValue); return p.join(' ').replace(/\s+/g, ' ').trim(); }; // v8.3: '04:00' e '1' em elementos vizinhos não grudam ('04:001')
+  const lerPainelBoss = () => { // v8.3: { dfHora, dfN, porHora: { '4': 1, '8': 5, ... } } ou null
+    const cands = [...document.querySelectorAll('.boss-gauntlet, .boss-aviso, [data-boss-aviso], [class*="boss-gauntlet"], .boss-info, .boss-acoes, .boss-gump')];
+    { const g = document.querySelector('[data-boss-df-tickets]')?.closest('.gump-frame'); if (g) cands.push(g); }
+    let melhor = null;
+    for (const el of cands) {
+      const tx = textoComEspacos(el), mdf = /(?:^|\D)(\d{1,2}):00\s+(\d+)\s*\/\s*5(?!\d)/.exec(tx); if (!mdf) continue;
+      const dfHora = +mdf[1]; if (!HORAS_BOSS.includes(dfHora)) continue;
+      const porHora = {}; const re = /(?:^|\D)(\d{1,2}):00\s+(\d+)(?![\d\s]*\/)/g; let m;
+      while ((m = re.exec(tx))) { const h = +m[1]; if (HORAS_BOSS.includes(h) && h !== dfHora) porHora[h] = +m[2]; }
+      const r = { dfHora, dfN: +mdf[2], porHora: Object.keys(porHora).length ? porHora : null };
+      if (!melhor || Object.keys(r.porHora || {}).length > Object.keys(melhor.porHora || {}).length) melhor = r;
+    }
+    return melhor;
+  };
+  const horaDF = () => { // v8.3: hora do Dark Father (0–23)
+    let p = null; try { p = lerPainelBoss(); } catch {}
+    if (p && Number.isInteger(p.dfHora)) { const ant = LS.get('bossDF.hora', null); if (ant !== p.dfHora) { LS.set('bossDF.hora', p.dfHora); log(`Dark Father: hora lida do painel do boss = ${String(p.dfHora).padStart(2, '0')}:00${ant == null ? '' : ` (antes ${String(ant).padStart(2, '0')}:00)`}`); } return p.dfHora; }
+    const v = LS.get('bossDF.hora', null); return Number.isInteger(v) && v >= 0 && v < 24 ? v : HORA_DF_PADRAO;
+  };
   const foraRotacao = c => (cfg.foraRotacao || []).includes(c?.nome || c);
   const ticketsDF = nome => { const t = LS.get('tickets', {})[nome]; return t ? t.df : null; };
-  const lerTickets = () => { const e = document.querySelector('[data-boss-df-tickets]'), n = nomePersonagem(); if (!e || !n) return; const v = +e.getAttribute('data-boss-df-tickets'); if (!Number.isFinite(v)) return; const tk = LS.get('tickets', {}); if (tk[n]?.df !== v) log(`tickets do Dark Father de ${n}: ${v}/5`); tk[n] = { df: v, t: Date.now() }; LS.set('tickets', tk); };
+  /* v8.3 R5: continua lendo [data-boss-df-tickets] (prioridade); sem ele, o 'N/5' do painel. Guarda também o vetor por hora (04/08/12/16/20) em tickets[nome].porHora
+     (com tPorHora). Hora de boss com 0 ticket: linha informativa 1x/h por personagem (não é ALERTA): é o que falta para o Dark Father. */
+  const lerTickets = () => {
+    const e = document.querySelector('[data-boss-df-tickets]'), n = nomePersonagem(); if (!n) return;
+    let p = null; try { p = lerPainelBoss(); } catch {}
+    if (p) horaDF(); // v8.3: grava a hora do Dark Father lida do painel
+    let v = e ? +e.getAttribute('data-boss-df-tickets') : NaN; if (!Number.isFinite(v) && p && Number.isFinite(p.dfN)) v = p.dfN;
+    const ph = p && p.porHora; if (!Number.isFinite(v) && !ph) return;
+    const tk = LS.get('tickets', {}), ant = tk[n] || {}, novo = { ...ant };
+    if (Number.isFinite(v)) { if (ant.df !== v) log(`tickets do Dark Father de ${n}: ${v}/5`); novo.df = v; novo.t = Date.now(); }
+    if (ph) { novo.porHora = ph; novo.tPorHora = Date.now(); }
+    tk[n] = novo; LS.set('tickets', tk);
+    if (ph) { const falta = Object.keys(ph).map(Number).filter(h => ph[h] < 1).sort((a, b) => a - b);
+      if (falta.length && Date.now() - (+LS.get('t.ticketsFaltam.' + n, 0) || 0) >= 36e5) { LS.set('t.ticketsFaltam.' + n, Date.now()); const hdf = horaDF();
+        log(`tickets de boss de ${n}: faltam ${falta.length} (${falta.map(h => String(h).padStart(2, '0') + ':00').join(', ')}); entrar nesse boss dá o ticket. Dark Father às ${String(hdf).padStart(2, '0')}:00${Number.isFinite(novo.df) ? ` com ${novo.df}/5` : ''}`); } }
+  };
   const proximoBossH = () => { const { h, m } = brt(); return HORAS_BOSS.includes(h) && m < 58 ? h : (h + 1) % 24; };
   const janelaBoss = () => {
     const { h, m, s } = brt();
@@ -1780,7 +1820,13 @@
     const entrar = q('[data-boss-entrar]');
     if (!entrar) return noBoss && Date.now() - ultimoDentro < 20e3; // janela de morte ainda aberta: espera
     if ((nivelPersonagem() || 0) < (cfg.nivelMinBoss ?? 25)) { if (tentBoss < 99) log(`boss: ${nomePersonagem()} (nível ${nivelPersonagem()}) abaixo do nível mínimo ${cfg.nivelMinBoss ?? 25}, não entro`); tentBoss = 99; return false; } // v5.8.12
-    if (brt().h === HORA_DF && ticketsDF(nomePersonagem()) != null && ticketsDF(nomePersonagem()) < 5) { if (tentBoss < 99) { log(`Dark Father: ${nomePersonagem()} tem ${ticketsDF(nomePersonagem())}/5 tickets, não entro`); LS.set('t.bossFim', Date.now()); } tentBoss = 99; return false; } // v5.9.18
+    /* v8.3 R2/R3: a regra de 5/5 vale só para o boss do Dark Father (horaDF(), 00:00); os das 04/08/12/16/20h entram sempre (é entrar neles que dá o ticket).
+       proximoBossH() (não brt().h): às 23:59:30 a janela já é do boss das 00h. O painel do boss está aberto aqui: relê os tickets antes de decidir.
+       Ninguém da conta com 5/5 conhecido (personagemDoBoss() nulo) e os deste personagem desconhecidos: não tenta entrar. */
+    const ehDF = proximoBossH() === horaDF();
+    if (ehDF) { try { lerTickets(); } catch {} }
+    if (ehDF && ticketsDF(nomePersonagem()) != null && ticketsDF(nomePersonagem()) < 5) { if (tentBoss < 99) { log(`Dark Father: ${nomePersonagem()} tem ${ticketsDF(nomePersonagem())}/5 tickets, não entro`); LS.set('t.bossFim', Date.now()); } tentBoss = 99; return false; } // v5.9.18
+    if (ehDF && ticketsDF(nomePersonagem()) == null && !personagemDoBoss()) { if (tentBoss < 99) { log(`Dark Father: tickets de ${nomePersonagem()} desconhecidos e ninguém da conta com 5/5 conhecido: não entro`); LS.set('t.bossFim', Date.now()); } tentBoss = 99; return false; } // v8.3 R3
     if (tentBoss >= 6 || reentradas >= (cfg.reentradasBoss ?? 15)) return false;
     if (noBoss) { /* v5.9.22: no Doom a morte encerra a Spirituality, e morrer sem ela leva uma peça (Stornhad perdeu a studded tunic às 12:02).
                    Antes de reentrar, reativa as virtudes; se não der, não reentra. */
@@ -2458,7 +2504,7 @@
     const chars = LS.get('chars', []), nome = nomePersonagem(), zs = LS.get('zerados', {});
     const semEnergia = c => c.nome === nome ? (energiaMin() ?? 0) <= 5 : !!(zs[c.nome] > Date.now() - cfg.energiaMinimaVoltar * 60e3 * 3);
     const parado = c => LS.get('parado.' + c.nome, 0) > Date.now() - 3 * 36e5, semEq = c => LS.get('semEquip.' + c.nome, 0) > Date.now() - 2 * 36e5 || LS.get('faltaEquip.' + c.nome, 0) > Date.now() - 12 * 36e5;
-    const df = proximoBossH() === HORA_DF; // v5.9.18: no Dark Father só vai quem tem 5/5 tickets (lidos quando o personagem esteve logado)
+    const df = proximoBossH() === horaDF(); // v5.9.18: no Dark Father só vai quem tem 5/5 tickets (lidos quando o personagem esteve logado); v8.3: hora do DF lida do jogo (00:00), não mais 16h fixo; entre os 5/5 vai o de maior nível
     const livres = chars.filter(c => !foraRotacao(c) && !semEnergia(c) && !parado(c) && !semEq(c) && (c.nivel || 0) >= (cfg.nivelMinBoss ?? 25) && (!df || ticketsDF(c.nome) >= 5)); // v5.8.12: nível mínimo para o boss (Elentari nv 14 morreu na arena em 33 s)
     const ord = chars.filter(c => !foraRotacao(c)).sort((a, b) => b.nivel - a.nivel), topo = ord[0];
     const esc = livres.find(c => c.nome === cfg.personagemGauntlet) || livres.slice().sort((a, b) => b.nivel - a.nivel)[0] || null;
@@ -2467,6 +2513,7 @@
     if (topo && esc && topo.nome !== esc.nome && LS.get('bossSkipMsg', '') !== topo.nome + '>' + esc.nome && Date.now() - LS.get('t.bossSkip', 0) > 10 * 60e3) { LS.set('t.bossSkip', Date.now()); LS.set('bossSkipMsg', topo.nome + '>' + esc.nome); log(`boss: ${topo.nome} (nível ${topo.nivel}) fora do boss por ${semEnergia(topo) ? 'energia zerada' : parado(topo) ? 'parado por perda de XP' : semEq(topo) ? 'falta de equipamento' : df && !(ticketsDF(topo.nome) >= 5) ? `tickets do Dark Father (${ticketsDF(topo.nome) ?? '?'}/5)` : 'regra'}; vai ${esc.nome}`); }
     return esc;
   };
+  /* v8.3: o aviso abaixo agora vale só para o boss do Dark Father (horaDF(), 00:00); antes disparava para toda hora de boss. */
   /* v7.8 AVISO DE TICKET DO BOSS: entre 60 e 10 min antes de cada boss confere os tickets do personagem do boss (o de maior nível com energia e nível mínimo, sem olhar tickets).
      Personagem logado: leitura existente (lerTickets); sem o contador na tela, abre o painel do boss no máx. 1x por boss, só fora de ação crítica, e fecha o que abriu.
      Outro personagem: último valor gravado. Faltando: log 1x por boss e ALERTA no máx. 1x/h por conta. Só registra quem poderia entrar; a regra do boss não muda. */
@@ -2480,6 +2527,7 @@
   const avisoTicketsBoss = async () => {
     if (!cfg.boss || noBoss || comprando) return null;
     const { h, m } = brt(), hb = (h + 1) % 24; if (!HORAS_BOSS.includes(hb) || m >= 50) return null; // de 60 a 10 min antes do boss
+    if (hb !== horaDF()) return null; // v8.3 R4: só o boss do Dark Father (00:00) pede 5/5; os outros não geram aviso nem ALERTA de ticket (o que falta sai na linha informativa do lerTickets)
     const d = new Date(Date.now() + 70 * 60e3), chave = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}-${hb}`, hh = String(hb).padStart(2, '0');
     if (LS.get('avisoTicket.feito', '') === chave) return null;
     const alvo = candidatoBossTickets(); if (!alvo) return null;
@@ -2504,7 +2552,7 @@
     const alerta = Date.now() - (+LS.get(kA, 0) || 0) >= 36e5; if (alerta) LS.set(kA, Date.now());
     log(`${alerta ? 'ALERTA: ' : ''}boss das ${hh}h: faltam tickets (${n}/5) em ${alvo.nome}; aviso antecipado`);
     const outro = (LS.get('chars', []) || []).filter(c => c && c.nome && c.nome !== alvo.nome && !foraRotacao(c) && (c.nivel || 0) >= (cfg.nivelMinBoss ?? 25) && ticketsDF(c.nome) >= 5).sort((a, b) => b.nivel - a.nivel)[0];
-    if (outro) log(`boss das ${hh}h: ${outro.nome} (nível ${outro.nivel}, ${ticketsDF(outro.nome)}/5 tickets) poderia entrar; a regra do boss segue (maior nível com energia)`);
+    if (outro) log(`boss das ${hh}h: ${outro.nome} (nível ${outro.nivel}, ${ticketsDF(outro.nome)}/5 tickets) poderia entrar; no Dark Father vai o de maior nível entre os que têm 5/5`); // v8.3 R3
     return 'falta';
   };
   /* ===== TICK (janelas do script e entrada do usuário) ===== */
@@ -3001,7 +3049,7 @@
     stop() { encerrado = true; if (timer) TW.clear(timer); timer = null; if (rapido) TW.clear(rapido); rapido = null; }, // v7.1: marca 'encerrado' (o ciclo em andamento sai)
     _prompts: () => tratarPrompts(), _fantasma: tratarFantasma, _log: m => log(m), _loot: f => ajustarLoot(f), _lootAlvos: () => lootAlvos(), _peso: () => checarPeso(), _pesoGuard: n => tratarPesado(n || nomePersonagem()), _pesado: n => pesadoAtivo(n || nomePersonagem()), _compras: sup => listaDeCompras(sup || {}), _cacaInutil: (a, n) => cacaInutil(a, n), _abrirProprio: n => abrirGrupoProprio(n), _vestir: (n, i, o) => vestirDaMochila(n, i, o), _cliqueReal: el => cliqueReal(el), _fecharJanelas: antes => fecharJanelasDoScript(antes || new Set()), _ultimaEntrada: () => ultimaEntrada, _abrirMochila: () => abrirMochila(), _vestirUlt: () => vestirDaMochila.ult, _verificarEquip: () => verificarEquipamento(), _cuidarEquip: n => cuidarEquipamento(n || nomePersonagem()), _morteTs: n => morteTs(n), _semEquipAtivo: n => semEquipAtivo(n), _nomesBons: n => nomesBons(n), _precisaRepor: (sup, e) => ({ r: precisaRepor(sup, e), g: ultGatilho }), _soAtivas: soAtivas, _entrar: () => entrarPersonagem(), _rend: n => checarRendimentoBaixo(n), _valeReparar: x => valeReparar(x), _escolherTodas: (n, s, a) => escolherGrupoTodas(n, s, a), bossAlvo: () => personagemDoBoss()?.nome, _cuidarBoss: () => cuidarBoss(), _estadoBoss: () => ({ noBoss, reentradas, tentBoss }), _setNoBoss: v => { noBoss = v; ultimoDentro = Date.now(); }, _morte: (n, m) => processarMorte(n, m, 0, 0, 0, true), _difsSolo: () => difsSolo(), _hmParaTs: hm => hmParaTs(hm), _melhorCaca: n => melhorCaca(n), _infoCard: c => infoCard(c), _lerFicha: (c, d) => lerFicha(c, d), _ajustarConfirm: n => ajustarConfirmPublica(n), _detectarEscolha: () => detectarEscolhaUsuario(), _fichaAlta: (c, d, n) => fichaAlta(c, d, n), lerAmigos: () => lerAmigos(), _lerTickets: () => lerTickets(), _lerEquip: () => lerEquipamento(), _faltaConhecida: n => faltaConhecida(n), _leituraInvalida: nomes => motivoLeituraInvalida(nomes), _avisoTickets: () => avisoTicketsBoss(), _outrosDisponiveis: n => outrosDisponiveis(n), _soltarHover: el => soltarHover(el), // v7.8
     resumoMortes: (dias = 3) => resumoMortes(dias), saude: () => saude(), _sentinelas: () => checarSentinelas(), _lerOnde: () => lerOnde(), _testBuild: () => !!janelaTestBuild(), _motivoVeto: (f, c, d, n) => motivoVeto(f, c, d, n || nomePersonagem()), _perfil: n => perfilDe(n || nomePersonagem()), _regrasAbrir: (nv, g) => regrasAntesDeAbrir(nv, !!g), _lerSpawn: () => lerSpawnJanela(), _melhorCacaSemRegras: n => melhorCaca(n, true), // v8.1
-    _fallbackTerathan: (n, nv) => diagFallback(n || nomePersonagem(), nv || nivelPersonagem()), _abrirFallback: (nv, n) => fallbackTerathan(nv || nivelPersonagem(), n || nomePersonagem()), _grupoFallback: x => fbGrupoDoMeu(x), _protegidoDeNovo: n => protegidoDeNovo(n || nomePersonagem()), // v8.2
+    _fallbackTerathan: (n, nv) => diagFallback(n || nomePersonagem(), nv || nivelPersonagem()), _abrirFallback: (nv, n) => fallbackTerathan(nv || nivelPersonagem(), n || nomePersonagem()), _grupoFallback: x => fbGrupoDoMeu(x), _protegidoDeNovo: n => protegidoDeNovo(n || nomePersonagem()), _horaDF: () => horaDF(), _lerPainelBoss: () => lerPainelBoss(), /* v8.3: hora do Dark Father e leitura do painel do Doom Gauntlet (diagnóstico) */ // v8.2
     xp: resumoXP, resumo: (dias = 3) => resumoDias(dias), resumoHoras: resumoPeriodo, melhorCaca: () => melhorCaca(nivelPersonagem() || 1), coletarWorkers,
     get bestiario() { return BESTIARIO; }, lerBestiario, logs, tick,
     async testarWebhook() { /* v7.3 */ const r = await enviarWebhook(`[uoAuto] teste do aviso externo (v ${VERSAO}) ${new Date().toLocaleString('pt-BR')}`); log(`webhook: teste ${r.ok ? (r.opaco ? 'enviado (sem confirmação: resposta bloqueada pelo CORS)' : 'enviado') : 'falhou: ' + r.erro}`); return r; },
