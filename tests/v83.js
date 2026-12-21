@@ -5,6 +5,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8'));
 const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'));
+const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8')); // v8.4: versões seguintes podem ADICIONAR chaves (em tests/api-v84.json)
 /* mesmo harness da tests/v82.js: hm = hora BRT simulada; corpo = HTML extra; chars = personagens; cfg = config salva; ls = chaves uoAuto.* gravadas antes */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">10h 0min</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -30,12 +31,12 @@ const CH=[{nome:'Stornhad',nivel:95,classe:'mage'},{nome:'Elentari',nivel:80,cla
 
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão, API, código ---------- */
-  t('@version 8.3 e constante interna 8.3', /^\/\/ @version\s+8\.3$/m.test(code) && /GM_info\?\.script\?\.version\) \|\| '8\.3';/.test(code));
-  t('CHANGELOG com v8.3 no topo', /^## (v[\d.]+)/m.exec(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8'))[1]==='v8.3');
+  t('@version 8.3+ e constante interna igual (v8.4: aceita versões seguintes)', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.3;})());
+  t('CHANGELOG com o bloco v8.3 (v8.4: pode haver versões mais novas no topo)', /^## v8\.3 \(20\/12\)/m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const w=mk();const u=w.__uoAuto,keys=Object.keys(u);
-    t('__uoAuto.version 8.3', u.version==='8.3');
+    t('__uoAuto.version 8.3+', +u.version>=8.3);
     t('API da v8.2 intacta (todas as chaves de tests/api-v82.json)', API82.every(k=>keys.includes(k)));
-    t('API = tests/api-v83.json (novas: _horaDF, _lerPainelBoss)', keys.slice().sort().join()===API83.slice().sort().join() && typeof u._horaDF==='function' && typeof u._lerPainelBoss==='function'); u.stop(); }
+    t('API contém tests/api-v83.json (novas: _horaDF, _lerPainelBoss; v8.4: as seguintes em tests/api-v84.json)', API83.every(k=>keys.includes(k)) && keys.every(k=>API83.includes(k)||API84.includes(k)) && typeof u._horaDF==='function' && typeof u._lerPainelBoss==='function'); u.stop(); }
   { const sem=code.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/.*$/gm,'');
     t('HORA_DF fixo removido (nenhum uso fora de comentário)', !/\bHORA_DF\b/.test(sem));
     t('usos trocados por horaDF() (cuidarBoss, personagemDoBoss, aviso)', (sem.match(/horaDF\(\)/g)||[]).length>=4 && /const ehDF = proximoBossH\(\) === horaDF\(\);/.test(code) && /const df = proximoBossH\(\) === horaDF\(\);/.test(code) && /if \(hb !== horaDF\(\)\) return null;/.test(code)); }

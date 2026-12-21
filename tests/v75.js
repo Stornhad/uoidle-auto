@@ -212,13 +212,16 @@ const PROIBIDOS=/^(Mark as spare|Destroy|Sell on the Auction|Sell on the RMT)$/;
   }
   /* melhorCaca (grupo próprio) pula a família marcada; o bestiário precisa estar salvo antes de o script carregar */
   { const fam=(n,rec)=>({card:n,criaturas:[{nome:n,rec,dif:'trivial',papel:'comum',xp:500}]});
-    const dados={};['gargoyle','ratman','orc','troll','ettin','lizardman','skeleton','zombie','harpy','headless'].forEach((n,i)=>dados[n]=fam(n,n==='gargoyle'?50:20+i));
+    /* v8.4 D2: gargoyle é veto fixo de caçada própria; a marca semProprioFam é testada com 'ogre' (mesmo papel que a gargoyle tinha aqui: a 1ª escolha) */
+    const dados={};['ogre','ratman','orc','troll','ettin','lizardman','skeleton','zombie','harpy','headless'].forEach((n,i)=>dados[n]=fam(n,n==='ogre'?50:20+i));
     const op={nome:'MinamotonoTame',nivel:60,classe:'archer',noMundo:true,cfg:{margemSoloFragil:0,fichaJogo:false},pre:x=>x.localStorage.setItem('uoAuto.bestiario',JSON.stringify({ts:Date.now(),dados}))};
     const wB=mk(op), livre=wB.__uoAuto._melhorCaca(60);
-    const wC=mk({...op,pre:x=>{op.pre(x);x.localStorage.setItem('uoAuto.semProprioFam.MinamotonoTame',JSON.stringify({gargoyle:Date.now()+30*60e3}));}}), marcado=wC.__uoAuto._melhorCaca(60);
-    t('sem a marca a caçada própria seria gargoyle; com a marca escolhe outra família', livre && livre.fam==='gargoyle' && marcado && marcado.fam!=='gargoyle');
-    const wD=mk({...op,pre:x=>{op.pre(x);x.localStorage.setItem('uoAuto.semProprioFam.MinamotonoTame',JSON.stringify({gargoyle:Date.now()-1}));}});
-    t('marca vencida (60 min): gargoyle volta a valer', wD.__uoAuto._melhorCaca(60)?.fam==='gargoyle'); }
+    const wC=mk({...op,pre:x=>{op.pre(x);x.localStorage.setItem('uoAuto.semProprioFam.MinamotonoTame',JSON.stringify({ogre:Date.now()+30*60e3}));}}), marcado=wC.__uoAuto._melhorCaca(60);
+    t('sem a marca a caçada própria seria ogre; com a marca escolhe outra família', livre && livre.fam==='ogre' && marcado && marcado.fam!=='ogre');
+    const wD=mk({...op,pre:x=>{op.pre(x);x.localStorage.setItem('uoAuto.semProprioFam.MinamotonoTame',JSON.stringify({ogre:Date.now()-1}));}});
+    t('marca vencida (60 min): ogre volta a valer', wD.__uoAuto._melhorCaca(60)?.fam==='ogre');
+    const dG={...dados,gargoyle:fam('gargoyle',55)}, wG=mk({...op,pre:x=>x.localStorage.setItem('uoAuto.bestiario',JSON.stringify({ts:Date.now(),dados:dG}))});
+    t('v8.4 D2: gargoyle (a de rec maior) nunca é a caçada própria, mesmo em modo observação', wG.__uoAuto._melhorCaca(60)?.fam==='ogre'); }
   /* grupo escolhido pelo usuário: família nunca é evitada */
   { const w23=mk({nome:'MinamotonoTame',nivel:60,classe:'archer',noMundo:true,corpoExtra:PARTY});
     S(w23,'grupoUsuario',{lider:'[RED] NotDead',nome:'MinamotonoTame',t:Date.now()});

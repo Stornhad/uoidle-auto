@@ -24,6 +24,10 @@ const telaCaca='<div class="gump-frame hunt-gump" data-hunt-abas="1"><button cla
 const party=(...nomes)=>`<div class="gump-frame party-gump">Party\n<button class="party-sair">Leave</button>${nomes.map((n,i)=>`<div class="party-slot-card${i===0?' is-lead':''}"><strong class="friends-nome">${n}${i===0?' ★':''}</strong></div>`).join('')}</div>`;
 const caçando='<button class="hunt-stop">Stop</button>';
 const preBest=w=>w.localStorage.setItem('uoAuto.bestiario',BEST({Drake:fDrake}));
+/* v8.4 D2: drake agora é vetado de verdade (veto fixo) em caçada própria; os testes da regra sem solo que só precisavam de 'uma caçada própria possível' usam Troll */
+const fTroll={card:'troll',criaturas:[{nome:'Troll',rec:75,dif:'facil',papel:'comum',xp:900}]};
+const telaCacaT=telaCaca.replace('data-monstro="drake">Drake','data-monstro="troll">Troll');
+const preBestT=w=>w.localStorage.setItem('uoAuto.bestiario',BEST({Troll:fTroll}));
 const DOIS=[{nome:'Stornhad',nivel:95,classe:'mage'},{nome:'Elentari',nivel:80,classe:'warrior'}];
 /* painel de virtudes simulado (igual ao da v7.3) */
 const painelVirt=(estado)=>`<div class="chrome-id-moeda">${estado.__ouro??200000}</div><div class="gump-frame virtude-gump">VIRTUES<div>${Object.keys(estado).filter(k=>!k.startsWith('__')).map(v=>`<button data-virtude="${v.toLowerCase()}" data-ativa="${estado[v]===true?'1':'0'}">${v}</button>`).join('')}</div><div class="virtude-painel"></div></div>`;
@@ -92,8 +96,8 @@ const morte=(min,solo=true,grupo=1)=>({t:Date.now()-min*60e3,fam:'Drake',monstro
   /* ---------- 5) grupo/caçada escolhido pelo usuário não é mexido ---------- */
   { const w=mk({corpo:caçando+party('Stornhad'),pre:w=>w.localStorage.setItem('uoAuto.grupoUsuario',JSON.stringify({lider:'Stornhad',nome:'Stornhad',t:Date.now(),proprio:true}))});
     const r=await w.__uoAuto._semSoloCaca('Stornhad'); t('caçada sozinha escolhida pelo usuário: não sai', r===false && !w.cliques.includes('Stop') && !w.cliques.includes('Leave')); }
-  { const w=mk({corpo:telaCaca,pre:w=>{preBest(w);w.localStorage.setItem('uoAuto.grupoUsuario',JSON.stringify({lider:'Stornhad',nome:'Stornhad',t:Date.now(),proprio:true}));}});
-    const r=await w.__uoAuto._abrirProprio(95); t('caçada própria escolhida pelo usuário: a regra sem solo não bloqueia', r===true && /abriu grupo público: drake/.test(LOG(w))); }
+  { const w=mk({corpo:telaCacaT,pre:w=>{preBestT(w);w.localStorage.setItem('uoAuto.grupoUsuario',JSON.stringify({lider:'Stornhad',nome:'Stornhad',t:Date.now(),proprio:true}));}});
+    const r=await w.__uoAuto._abrirProprio(95); t('caçada própria escolhida pelo usuário: a regra sem solo não bloqueia (v8.4: Troll; drake é vetado)', r===true && /abriu grupo público: troll/.test(LOG(w))); }
   { const w=mk({corpo:caçando,pre:w=>w.localStorage.setItem('uoAuto.manual',JSON.stringify({nome:'Stornhad',fam:'Drake',ate:Date.now()+36e5}))});
     const r=await w.__uoAuto._semSoloCaca('Stornhad'); t("caçada 'aberta à mão' (manual): não sai", r===false && !w.cliques.includes('Stop')); }
   { const w=mk({corpo:''});
@@ -105,12 +109,14 @@ const morte=(min,solo=true,grupo=1)=>({t:Date.now()-min*60e3,fam:'Drake',monstro
     t('pausou já caçando e retomou: não vira escolha do usuário (a do script segue a regra)', !J(w,'grupoUsuario') && await w.__uoAuto._semSoloCaca('Stornhad')===true); }
 
   /* ---------- 6) fora de semSolo: comportamento antigo ---------- */
+  { const w=mk({nome:'MagoMerDin',nivel:95,corpo:telaCacaT,pre:preBestT});
+    const r=await w.__uoAuto._abrirProprio(95); t('MagoMerDin (fora de semSolo) continua abrindo caçada própria (v8.4: Troll; drake é vetado)', r===true && /abriu grupo público: troll/.test(LOG(w))); }
   { const w=mk({nome:'MagoMerDin',nivel:95,corpo:telaCaca,pre:preBest});
-    const r=await w.__uoAuto._abrirProprio(95); t('MagoMerDin (fora de semSolo) continua abrindo caçada própria', r===true && /abriu grupo público: drake/.test(LOG(w))); }
+    const r=await w.__uoAuto._abrirProprio(95); t('v8.4 D2: só drake no bestiário: não abre caçada própria (veto fixo, mesmo em modo observação)', r===false && !/abriu grupo público: drake/.test(LOG(w))); }
   { const w=mk({nome:'MagoMerDin',corpo:caçando+party('MagoMerDin')});
     t('MagoMerDin caçando sozinho: a regra sem solo não age', await w.__uoAuto._semSoloCaca('MagoMerDin')===false && !w.cliques.includes('Stop')); }
-  { const w=mk({corpo:telaCaca,cfg:{semSolo:[]},pre:preBest});
-    t('semSolo [] desliga: Stornhad abre a própria', await w.__uoAuto._abrirProprio(95)===true); }
+  { const w=mk({corpo:telaCacaT,cfg:{semSolo:[]},pre:preBestT});
+    t('semSolo [] desliga: Stornhad abre a própria (v8.4: Troll; drake é vetado)', await w.__uoAuto._abrirProprio(95)===true); }
 
   /* ---------- 7) disjuntor de solo ---------- */
   { const w=mk({nome:'MagoMerDin',nivel:95,corpo:telaCaca,pre:preBest});

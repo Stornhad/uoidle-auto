@@ -4,6 +4,58 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.4 (20/12)
+
+Correções da auditoria completa da v8.3 (relatórios em /home/claude/auditoria/parte1–parte4.md). Mudanças cirúrgicas marcadas com `/* v8.4: ... */` no script.
+Decisões do dono (20/12): **D1** grupo escolhido por você é absoluto, também parado; **D2** o veto fixo de caçada própria vale de verdade já nesta versão.
+
+**Boss (o das 16h ficou dias sem ninguém entrar)**
+- **B1** (parte4 A1, parte2 A2): a saída da caçada antes do boss começa às **:59:25** (era :59:40, depois de a janela abrir às :59:30); o tick rápido de 1 s também começa às :59:25.
+  O `cuidarBoss` ainda caçando sai pelo `sairDaCacaEsperar` (confirma o 'Leave in') e **não conta tentativa**; Entrar desligado não conta tentativa (segura o ciclo até 3 min);
+  no máximo 1 clique em Entrar a cada 2 s. O aviso 'saia da caça' do jogo também usa o `sairDaCacaEsperar` (antes um `.hunt-stop` cru).
+- **B2** (parte2 A1): nível ilegível logo depois do login não grava mais `tentBoss = 99`: espera 3 ciclos, depois usa o nível gravado do personagem; sem nenhum, tenta no próximo ciclo.
+- **B3** (parte2 A3a): `tentBoss`/`reentradas` zeram na troca de personagem; o `forcar` (troca para o boss / volta pós-boss) só é apagado quando a entrada se confirma
+  (vale até 20 min; a espera de ~3 min do mesmo personagem após 'already in the world' continua).
+- **B4** (parte2 A4): o diálogo de tickets só é o Dark Father na hora do DF; fora dela, botão desligado não pula a janela (registra o texto 1x, fecha e tenta de novo).
+- **B5** (parte3 M2, parte1 M6): `energiaMin()` entende '45m', '1d 2h', '59s', '∞'/'Full' (= 1440) e devolve null para o que não entende (nunca 0);
+  energia ilegível não tira o personagem logado do boss (`?? Infinity` no personagem do boss e no aviso de ticket).
+- **B6** (parte4 M1): **zona de silêncio** de hh:56 até o fim da janela do boss (`quietoBoss()`, sobre `pertoDoBossTp`/`janelaBoss`): guilda, amigos, juntarMeus, guilda sozinho,
+  coleta, reabastecer, correio, Prey e diária não rodam ('boss perto: X fica para depois do boss', 1x/5 min). Acaba antes se o boss desta janela já terminou para o personagem.
+- **B7** (parte4 A4): perto do boss (hh:50 até o fim da janela) a espera pela janela visível (`esperarVisivel`) segura no máximo 60 s (antes até 30 min).
+- **B8** (parte2 A5/A6/M3): o painel de virtudes é o gump com `[data-virtude]` (nunca o chat), espera até 4 s por ele; menu 'Character' ou 'Personagem'.
+  O OK 'de morte' só é clicado na janela de morte (`.hunt-death-gump` ou diálogo com 'You died'/'morreu'/'morte') e nunca num diálogo com destruir/descartar/vender.
+- **B9** (parte3 M3, parte1 M10): 5/5 tickets lido há mais de 20 h vale como desconhecido; `data-boss-df-tickets=""` não vira 0.
+
+**Grupo do usuário (absoluto)**
+- **G1** `sairDoGrupo(motivo)` tem trava própria: com grupo escolhido por você (ou caçada sua/herdada) só sai por 'usuario', 'boss' ou 'fim'; senão fica e registra
+  'mantenho o grupo escolhido por você (motivo)' 1x/10 min. Chamadores revistos: 2 mortes em 10 min no seu grupo não apagam `grupoUsuario` nem marcam o líder (parte2 C1);
+  falta de equipamento não sai do seu grupo (C2); convite não é aceito estando no seu grupo como membro (C3); juntarAmigos (parte4 C1), juntarMeus e guilda sozinho (C2),
+  missão (C3), sairFacil (M7), acima do nível e líder na cidade respeitam grupo/caçada sua.
+- **D1** (parte3 A4): grupo escolhido por você parado não é mais abandonado após 15 min: 'ALERTA: grupo escolhido parado há N min (mantenho)' 1x/30 min.
+- **G2** (parte3 A3): nomes de líder comparados com `semTag` dos dois lados ('[ATR] Rion' x 'Rion') em grupoDoUsuario, infoCard (usuario/herdado), herança, reavaliação e detectarEscolhaUsuario.
+- **G3** (parte3 A2, parte4 M2): o grupo que o script deixa por morte fica em `ultimoGrupo` (com `sair: true`) e `pedidos`; 15 min depois de morrer (ou na pausa pós-morte)
+  nada vira 'escolhido por você'; missão, guilda sozinho e juntarMeus gravam `pedidos`/`ultimoGrupo`.
+- **G4** (parte3 A1): `proprioAberto.<nome>` volta a ser gravado (estava dentro de um comentário desde a v8.2): disjuntor v7.3 e R3 (morte na caçada própria com 2+ pessoas) voltam a contar.
+
+**Segurança / regras do dono**
+- **D2** (parte1 C2, parte3 C1): **veto fixo** de caçada própria (dragões/drakes/wyrms/wyverns, lançadores de magia, gargoyles; Terathan não) age sempre, também com
+  `modoObservacao: true`, em `melhorCaca` e na confirmação do spawn. R3 (aprendido por morte), R4 (perfis) e R5 (pausa) continuam sob o modo observação.
+  Não mexe em grupo de terceiros, grupo/caçada escolhida por você, `cacaFixa` nem no fallback Terathan. `vetoCacadaPropria.ativo: false` ainda desliga.
+- **S1** (parte1 C1): mago ('mage', 'Mago', 'Mage/…') e classe desconhecida não compram bandagem por nenhum caminho (inclusive `listaDeCompras0`).
+- **S2** (parte1 A1, parte4 A3): o teleporte de volta ao grupo (reabastecimento, reavaliação, coleta) usa `voltarAoGrupo()` com as travas do tratarPrompts (`podeTeleportar()`:
+  pausa pós-morte, :58–:03, virtudes pendentes depois da morte, morte recente, fantasma, Test build), botão fora da Test build e confirmação pelo `data-party-onde`.
+- **S3** (parte1 A2/A3/A4/M1): leitura de suprimentos vazia/falha não compra nada (log 1x/h); sem saldo (loja ou topo) ou preço legível não compra; o botão de ação da loja
+  só é clicado se disser Buy/Comprar; a aba de reparo nunca é o 'Repair all'.
+- **S4** (parte1 M2): com Compassion/Spirituality pendentes, item não essencial não gasta abaixo de `reservaOuro`; o essencial segue com `ouroMinimo`.
+
+**Higiene**
+- **H1** (parte1 M7/M3): configuração corrompida cai nos padrões (ALERTA; o texto antigo fica em `uoAuto.cfg.corrompida`); o worker de timers apaga os timers concluídos/cancelados.
+- **H2** (parte2 M6, parte4 B2): removidos `checarMorte` e o decaimento de `cfg.ajusteMorte` (ninguém lia); o ajuste por personagem (`ajusteChar`) não mudou.
+- **H3** (parte4 A2): o selo de dono da aba é renovado também dentro das esperas do ciclo (1x/5 s), para outra aba da mesma conta não assumir no meio de uma rotina longa.
+
+API `window.__uoAuto`: mesmas chaves da v8.3 e novas (`_podeTeleportar`, `_voltarAoGrupo`, `_quietoBoss`, `_vetoFixo`, `_sairDoGrupo`, `_energiaMin`, `_ticketsDF`, `_usaBandagem`, `_comprar`; lista em tests/api-v84.json).
+Sem venda, descarte, banco ou distribuição de pontos; sem clicar em 'Test build'; grupos escolhidos por você continuam absolutos.
+
 ## v8.3 (20/12)
 
 Leitura do painel DOOM GAUNTLET na VIP (20/12 20:25): "Server time: 20:25 GMT-3 Artifact chance: 3.08% ? 04:00 1 08:00 5 12:00 1 16:00 0 20:00 1 00:00 4/5" = tickets de cada boss
