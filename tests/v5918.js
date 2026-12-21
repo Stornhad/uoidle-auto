@@ -22,12 +22,14 @@ const logs=w=>JSON.parse(w.localStorage.getItem('uoAuto.log')||'[]').join('\n');
   // 3. morte para boss do Doom não gera pausa nem conta
   w=mk(eu('Stornhad'),{},'12:05'); w.__uoAuto._morte('Stornhad','Dark Father');
   t('morte no Doom sem pausa', !w.localStorage.getItem('uoAuto.pausa.Stornhad') && /morte no Doom/.test(logs(w)));
-  // 4. Dark Father às 15:57: só vai quem tem 5/5 tickets
+  // 4. Dark Father (v8.3: boss das 00:00, não das 16h) às 23:57: só vai quem tem 5/5 tickets
   const chars=[{nome:'Stornhad',nivel:54,classe:'mage'},{nome:'MinamotonoTame',nivel:50,classe:'ranger'},{nome:'Juggernaut',nivel:48,classe:'warrior'}];
+  w=mk(eu('Stornhad'),{chars,tickets:{Stornhad:{df:3},MinamotonoTame:{df:5}}},'23:57');
+  t('DF (00h): Stornhad 3/5 fica, vai Minamoto 5/5', w.__uoAuto.bossAlvo()==='MinamotonoTame');
+  w=mk(eu('Stornhad'),{chars,tickets:{Stornhad:{df:3}}},'23:57');
+  t('DF (00h): ninguém com 5/5 = ninguém sai', w.__uoAuto.bossAlvo()==null);
   w=mk(eu('Stornhad'),{chars,tickets:{Stornhad:{df:3},MinamotonoTame:{df:5}}},'15:57');
-  t('DF: Stornhad 3/5 fica, vai Minamoto 5/5', w.__uoAuto.bossAlvo()==='MinamotonoTame');
-  w=mk(eu('Stornhad'),{chars,tickets:{Stornhad:{df:3}}},'15:57');
-  t('DF: ninguém com 5/5 = ninguém sai', w.__uoAuto.bossAlvo()==null);
+  t('v8.3: boss das 16h não é o DF: ignora tickets, vai Stornhad (maior nível)', w.__uoAuto.bossAlvo()==='Stornhad');
   w=mk(eu('Stornhad'),{chars,tickets:{Stornhad:{df:3}}},'19:57');
   t('boss comum ignora tickets: vai Stornhad', w.__uoAuto.bossAlvo()==='Stornhad');
   // 5. Hasheed fora da rotação/boss

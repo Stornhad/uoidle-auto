@@ -132,10 +132,12 @@ const BONS=CORPO.map(p=>p.nome);
   { const w=mk({nome:'Support',nivel:60,classe:'warrior',chars:SUP,hm:'23:05',corpo:'<div class="chrome-id-energia-tempo">5h 00min</div><div class="boss-info" data-boss-df-tickets="5"></div>'});
     const r=await w.__uoAuto._avisoTickets();
     t('com 5/5: nada de aviso', r==='ok' && !/faltam tickets/.test(LOG(w))); }
-  { const w=mk({nome:'Support',nivel:60,classe:'warrior',chars:[...SUP,{nome:'Reserva',nivel:30,classe:'mage'}],hm:'15:10',corpo:'<div class="chrome-id-energia-tempo">5h 00min</div><div class="boss-info" data-boss-df-tickets="1"></div>'});
+  { const w=mk({nome:'Support',nivel:60,classe:'warrior',chars:[...SUP,{nome:'Reserva',nivel:30,classe:'mage'}],hm:'23:10',corpo:'<div class="chrome-id-energia-tempo">5h 00min</div><div class="boss-info" data-boss-df-tickets="1"></div>'});
     S(w,'tickets',{Reserva:{df:5,t:Date.now()-36e5},Ajudante:{df:5,t:Date.now()}});
     await w.__uoAuto._avisoTickets();
-    t('16h (Dark Father): registra quem poderia entrar (5/5 e nível mínimo), sem mudar a regra', /boss das 16h: faltam tickets \(1\/5\) em Support/.test(LOG(w)) && /boss das 16h: Ajudante \(nível 40, 5\/5 tickets\) poderia entrar/.test(LOG(w))); }
+    t('00h (Dark Father; v8.3: era 16h): registra quem poderia entrar (5/5 e nível mínimo)', /boss das 00h: faltam tickets \(1\/5\) em Support/.test(LOG(w)) && /boss das 00h: Ajudante \(nível 40, 5\/5 tickets\) poderia entrar/.test(LOG(w))); }
+  { const w=mk({nome:'Support',nivel:60,classe:'warrior',chars:SUP,hm:'15:10',corpo:'<div class="chrome-id-energia-tempo">5h 00min</div><div class="boss-info" data-boss-df-tickets="1"></div>'});
+    t('v8.3: 15:10 (boss das 16h, não é o DF): sem aviso nem ALERTA de ticket', await w.__uoAuto._avisoTickets()===null && !/faltam tickets|ALERTA/.test(LOG(w))); }
   { const w=mk({nome:'Support',nivel:60,classe:'warrior',chars:SUP,hm:'23:05',corpo:'<div class="chrome-id-energia-tempo">5h 00min</div><button class="chrome-id-boss">boss</button>',
       pre:w=>{w.document.querySelector('.chrome-id-boss').addEventListener('click',()=>{w.abriuBoss=(w.abriuBoss||0)+1;w.document.body.insertAdjacentHTML('beforeend','<div class="gump-frame boss-gump"><button class="gump-frame-close">x</button><div class="boss-info" data-boss-df-tickets="3"></div></div>');});}});
     S(w,'tickets',{Support:{df:5,t:Date.now()-20*36e5}});

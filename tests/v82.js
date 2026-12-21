@@ -5,6 +5,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API81=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v81.json'),'utf8'));
 const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8'));
+const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8')); // v8.3: versões seguintes podem ADICIONAR chaves
 /* mesmo harness da tests/v77.js: hm = hora BRT simulada; corpo = HTML extra; chars = personagens; cfg = config salva */
 const mk=({nome='MagoMerDin',nivel=68,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,pre=null}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -45,12 +46,12 @@ const cardLfg=(lider,monstro,di,n,lim=6,classe='mage',nv=68)=>`<div class="hunt-
 
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão, API, padrões, regras fixas ---------- */
-  t('@version 8.2 e constante interna 8.2', /^\/\/ @version\s+8\.2$/m.test(code) && /GM_info\?\.script\?\.version\) \|\| '8\.2';/.test(code));
-  t('CHANGELOG com v8.2 no topo', /^## (v[\d.]+)/m.exec(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8'))[1]==='v8.2');
+  t('@version 8.2+ e constante interna igual (v8.3: aceita versões seguintes)', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.2;})());
+  t('CHANGELOG com v8.2 (v8.3: versões novas antes)', /^## v8\.2 \(20\/12\)/m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const w=mk();const u=w.__uoAuto,keys=Object.keys(u);
-    t('__uoAuto.version 8.2', u.version==='8.2');
+    t('__uoAuto.version 8.2+', +u.version>=8.2);
     t('API da v8.1 intacta (todas as chaves de tests/api-v81.json)', API81.every(k=>keys.includes(k)));
-    t('API = tests/api-v82.json (nova: _fallbackTerathan)', keys.slice().sort().join()===API82.slice().sort().join() && typeof u._fallbackTerathan==='function');
+    t('API contém tests/api-v82.json (nova: _fallbackTerathan; v8.3: as seguintes em tests/api-v83.json)', API82.every(k=>keys.includes(k)) && keys.every(k=>API82.includes(k)||API83.includes(k)) && typeof u._fallbackTerathan==='function');
     const f=u.cfg.fallbackTerathan;
     t('padrão cfg.fallbackTerathan = { ativo, [mago, arqueiro], easy, terathan, 10 min } e reavaliaAoProteger true', f.ativo===true&&f.personagens.join()==='mago,arqueiro'&&f.dif==='easy'&&f.familia==='terathan'&&f.esperaSuporteMin===10&&u.cfg.reavaliaAoProteger===true&&u.cfg.modoObservacao===true);
     t("'easy' = dificuldade 'facil' do script", u._fallbackTerathan().dif==='facil'); u.stop(); }
