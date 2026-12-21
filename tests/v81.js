@@ -7,7 +7,7 @@ const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8
 const FIX=fs.readFileSync(path.join(__dirname,'fixtures','party-cards.html'),'utf8');
 const API78=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v78.json'),'utf8'));
 const API81=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v81.json'),'utf8'));
-const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'))); // v8.2; v8.3: + tests/api-v83.json
+const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'))); // v8.2; v8.3: + tests/api-v83.json; v8.4: + tests/api-v84.json
 /* cenários do fixture (telas reais lidas em 20/12): A (eu na cidade, líder em outra área), B (eu caçando com o líder), C (VIP), PROMPT (aviso de teleporte) */
 const cen=(()=>{const d=new JSDOM(FIX).window.document;const o={};for(const e of d.querySelectorAll('[data-fixture]'))o[e.getAttribute('data-fixture')]=e.outerHTML;return o;})();
 const SEMENTE=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','hunts-jogo.json'),'utf8')).vetoCacadaPropriaSemente;
@@ -103,10 +103,12 @@ const comBest=(extra)=>w=>{w.localStorage.setItem('uoAuto.bestiario',JSON.string
     t('Juka Mage (nasce na Juka Warrior a partir do fácil, lido no "?") vetada (lancadores)', (S(w,'mobsCard',{jukawarrior:[{nome:'Juka Warrior',dif:'trivial'},{nome:'Juka Mage',dif:'facil'}]}),/lancadores: mage/.test((u._motivoVeto('juka','jukawarrior','facil')||{}).msg||'')));
     t('Juka Warrior no trivial (sem Juka Mage) permitida', u._motivoVeto('juka','jukawarrior','trivial')===null);
     t('Terathan e Minotaur permitidas', u._motivoVeto('terathan','terathandrone','facil')===null && u._motivoVeto('minotaur','minotaur','facil')===null);
-    t('modo observação: escolha antiga mantida (drake)', u._melhorCaca(80).card==='drake');
-    t('modo observação: _regrasAbrir não bloqueia', await u._regrasAbrir(80)===true);
-    t("modo observação: '[obs] teria vetado drake (família dragoes: drake)'", /\[obs\] teria vetado drake \(família dragoes: drake\)/.test(LOG(w)) && !/^.*veto: não abro/m.test(LOG(w)));
-    await u._regrasAbrir(80);t('[obs] no máx. 1x/10 min por motivo', N(w,/\[obs\] teria vetado drake/)===1);
+    /* v8.4 D2: o veto fixo (dragões, lançadores, gargoyles) age também em modo observação; antes: 'escolha antiga mantida (drake)' e só '[obs] teria vetado' */
+    t('modo observação: veto fixo age (v8.4): melhorCaca pula Drake e Gargoyle -> Terathan', u._melhorCaca(80).card==='terathandrone');
+    t('modo observação: _regrasAbrir não bloqueia (há caçada permitida)', await u._regrasAbrir(80)===true);
+    t("modo observação: registra o veto de verdade 'veto: não abro caçada própria de drake (família dragoes: drake)' (v8.4), sem '[obs] teria vetado drake'", /veto: não abro caçada própria de drake \(família dragoes: drake\)/.test(LOG(w)) && !/\[obs\] teria vetado drake/.test(LOG(w)));
+    await u._regrasAbrir(80);t('veto registrado no máx. 1x/10 min por motivo', N(w,/veto: não abro caçada própria de drake/)===1);
+    t('modo observação: escolha sem regras (_melhorCacaSemRegras) ainda seria drake (só para comparação/registro)', u._melhorCacaSemRegras(80).card==='drake');
     u.set({modoObservacao:false});
     t('regras agindo: melhorCaca pula Drake e Gargoyle -> Terathan', u._melhorCaca(80).card==='terathandrone');
     t('regras agindo: _regrasAbrir segue (há caçada permitida) e registra o veto', await u._regrasAbrir(80)===true && /veto: não abro caçada própria de drake \(família dragoes: drake\)/.test(LOG(w)));
