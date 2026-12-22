@@ -107,7 +107,7 @@
        do que está salvo mesclam por item e por campo; valor inválido (não número, <= 0, gatilho >= meta) = padrão do item, com aviso no log. */
     estoqueFixo: { reagente: { meta: 1500, gatilho: 100 }, reagenteMaisUsado: { meta: 2000, gatilho: 100 }, bandage: { meta: 150, gatilho: 40 }, arrow: { meta: 1000, gatilho: 250 }, bolt: { meta: 1000, gatilho: 250 },
       healPotion: { meta: 15, gatilho: 4 }, curePotion: { meta: 15, gatilho: 4 }, refreshPotion: { meta: 15, gatilho: 4 }, manaPotion: { meta: 15, gatilho: 4 }, greaterManaPotion: { meta: 250, gatilho: 100 },
-      greaterIntelligencePotion: { meta: 60, gatilho: 15 }, greaterAgilityPotion: { meta: 60, gatilho: 15 }, greaterStrengthPotion: { meta: 60, gatilho: 15 } },
+      greaterIntelligencePotion: { meta: 20, gatilho: 5 }, greaterAgilityPotion: { meta: 20, gatilho: 5 }, greaterStrengthPotion: { meta: 20, gatilho: 5 } },
     virtudesPeriodoMin: 30, // v7.3: checagem periódica das virtudes (lê o painel; só compra a desligada)
     equipAposMorteMin: 8,   // v7.4: morte há menos de N min (ou fantasma): peça faltando ainda não é falta (o jogo devolve o equipamento sozinho)
     equipRecheckMin: 10,    // v7.4: falta real de equipamento: reconfere (e tenta vestir da mochila) a cada N min
@@ -718,13 +718,13 @@
     return new Set((muito.length ? muito : l.length ? l.slice(0, 4) : ['bloodMoss', 'mandrakeRoot', 'nightshade', 'blackPearl']).map(idReag)); };
   /* v8.9 QUANTIDADE DE UM ITEM. O painel do jogo omite o que está em zero (bandagem e poções): ausente = 0. As poções Greater dividem a linha com as mais fracas (manaPotion, agilityPotion,
      strengthPotion) e a de inteligência não aparece nele: com a mochila aberta conta pelo nome do item; senão vale a linha do painel. Inteligência sem leitura = 0, menos o que este
-     personagem comprou há pouco (12/h de uso no máximo): sem isso compraria 60 a cada ida. */
+     personagem comprou há pouco (2/h de uso: a Greater dura 30 min, texto 'alchemist.dica' do jogo): sem isso compraria a meta inteira a cada ida. */
   const GREATER = { greaterManaPotion: ['manaPotion', /mana/i], greaterAgilityPotion: ['agilityPotion', /agili/i], greaterStrengthPotion: ['strengthPotion', /strength|for[çc]a/i], greaterIntelligencePotion: [null, /intell?ig/i] };
   const contarNaMochila = re => qa('.inventory-gump .container-slot-filled').reduce((a, e) => { const n = e.querySelector('[aria-label]')?.getAttribute('aria-label') || '';
     return /greater|maior/i.test(n) && /potion|po[çc][ãa]o/i.test(n) && re.test(n) ? a + (parseInt((e.querySelector('.container-item-amount')?.textContent || '').replace(/\D/g, ''), 10) || 1) : a; }, 0);
   const qtdSup = (sup, k) => { const g = GREATER[k]; if (!g) return sup?.[k]?.qtd ?? 0;
     const m = contarNaMochila(g[1]); if (m) return m; if (g[0]) return sup?.[g[0]]?.qtd ?? 0;
-    const c = LS.get('compraInt.' + nomePersonagem(), null); return c ? Math.max(0, Math.round(c.n - 12 * (Date.now() - c.t) / 36e5)) : 0; };
+    const c = LS.get('compraInt.' + nomePersonagem(), null); return c ? Math.max(0, Math.round(c.n - 2 * (Date.now() - c.t) / 36e5)) : 0; };
   /* v8.9 R-v89-3: abaixo disto o item puxa para a loja; nos 20 min depois de reabastecer vale a metade (evita ida e volta) */
   const compraRecente = () => Date.now() - LS.get('t.reab', 0) < 20 * 60e3;
   const limiteBaixo = k => estoqueDe(k).gatilho / (compraRecente() ? 2 : 1);
@@ -879,24 +879,35 @@
     return new Set(ks.filter(k => lojaDe(k) && estoqueDe(k) && !jogoCuida(k) && !falhouNaLoja(k)));
   };
   const pesoLegivel = () => { const pz = peso(); return pz && pz.max > 0 && Number.isFinite(pz.atual) ? pz : null; };
-  /* v8.9 R-v89-2 COMPRA POR META FIXA: qtd = meta - estoque, em unidades, só a partir de 10; o consumo medido não muda a quantidade. Peso: na ordem de prioridade, cada item leva o que
-     cabe no peso livre (máximo - folga - atual); o que não couber é pulado, com log. Cada essencial guarda antes um mínimo (2x o gatilho) para os essenciais seguintes: sem isso os 2 primeiros
-     reagentes enchiam a mochila e o mago ficava sem os outros 6. pesoExtra = peso comprado que a tela ainda não mostrou; feitos = itens já tentados nesta ida. */
+  /* v8.9 R-v89-2 COMPRA POR META FIXA: qtd = meta - estoque, em unidades, só a partir de 10; o consumo medido não muda a quantidade. Peso (máximo - folga - atual): as faixas são atendidas em
+     ordem (reagentes; munição e bandagem; Greater Mana; poções de atributo; outras poções). Quando a faixa não cabe inteira, o espaço é dividido na proporção do que falta a cada item, e cada
+     essencial recebe ao menos o que leva a 2x o gatilho, se couber (também guardado para a faixa essencial seguinte): o mago nunca fica com 2 reagentes cheios e 6 zerados.
+     pesoExtra = peso comprado que a tela ainda não mostrou; feitos = itens já tentados nesta ida. */
+  const faixaCompra = k => ehReagente(k) ? 0 : /^(arrow|bolt|bandage)$/.test(k) ? 1 : k === 'greaterManaPotion' ? 2 : /^greater/.test(k) ? 3 : 4;
+  /* divide 'livre' (peso) entre os itens da faixa: Map item -> peso */
+  const dividirPeso = (itens, livre) => {
+    const soma = (l, f) => l.reduce((a, x) => a + f(x), 0), falta = x => x.quer * x.pesoUn, minimos = soma(itens, x => x.min);
+    if (soma(itens, falta) <= livre) return new Map(itens.map(x => [x, falta(x)]));
+    if (minimos >= livre) return new Map(itens.map(x => [x, minimos ? x.min * livre / minimos : 0]));
+    let prop = itens; // quem recebe na proporção; os outros ficam no mínimo garantido
+    for (;;) { const f = (livre - soma(itens.filter(x => !prop.includes(x)), x => x.min)) / soma(prop, falta), menos = prop.filter(x => falta(x) * f < x.min);
+      if (!menos.length) return new Map(itens.map(x => [x, prop.includes(x) ? falta(x) * f : x.min])); prop = prop.filter(x => !menos.includes(x)); } };
   const listaDeCompras = (sup, pesoExtra = 0, feitos = new Set()) => {
     const nome = nomePersonagem(), pz = pesoLegivel(); if (!pz || pesadoAtivo(nome)) return []; // sem peso legível ou com a mochila pesada (v7.1): nada de compras
     const itens = [...itensUsados(sup)].filter(k => !feitos.has(k)).map(k => { const [npc, id, pesoUn, ess] = lojaDe(k), { meta, gatilho } = estoqueDe(k), atual = qtdSup(sup, k), quer = meta - atual, essencial = ess || k === 'bandage';
-      return { k, npc, id, pesoUn, essencial, atual, quer, gatilho, min: essencial ? Math.max(0, Math.min(quer, 2 * gatilho - atual)) * pesoUn : 0 }; }).filter(x => x.quer >= 10);
-    let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual - pesoExtra, guardado = itens.reduce((a, x) => a + x.min, 0);
-    const f = guardado > livre ? Math.max(0, livre) / guardado : 1; guardado *= f;
-    const l = [];
-    for (const { k, npc, id, pesoUn, essencial, atual, quer, gatilho, min } of itens) {
-      guardado -= min * f; const cabe = Math.max(0, livre - guardado); let qtd = Math.min(quer, Math.floor(cabe / pesoUn + 1e-6));
-      // bandagem garantida (é o que mantém vivo): abaixo do gatilho usa também a folga do loot, sem chegar à marca de mochila pesada (95%)
-      if (k === 'bandage' && qtd < 10 && atual < gatilho) qtd = Math.min(quer, Math.floor((pz.max * 0.94 - pz.atual - pesoExtra) / pesoUn + 1e-6));
-      if (qtd < quer && Date.now() - LS.get(`t.logPeso.${k}.${nome}`, 0) > 30 * 60e3) { LS.set(`t.logPeso.${k}.${nome}`, Date.now());
-        const falta = Math.ceil((quer - Math.max(0, qtd)) * pesoUn - 1e-6); log(`reabastecer: ${k} ${qtd < 10 ? 'não coube' : `coube em parte (${qtd} de ${quer})`}: faltam ${falta} de peso`); }
-      if (qtd < 10) continue;
-      l.push({ k, npc, id, pesoUn, qtd, essencial, atual }); livre -= qtd * pesoUn;
+      return { k, npc, id, pesoUn, essencial, atual, quer, gatilho, faixa: faixaCompra(k), min: essencial ? Math.max(0, Math.min(quer, 2 * gatilho - atual)) * pesoUn : 0 }; }).filter(x => x.quer >= 10);
+    let livre = Math.max(0, pz.max * (1 - cfg.folgaPeso) - pz.atual - pesoExtra);
+    const l = [], minDe = xs => xs.reduce((a, x) => a + x.min, 0);
+    for (const fx of [0, 1, 2, 3, 4]) {
+      const daFaixa = itens.filter(x => x.faixa === fx), aqui = minDe(daFaixa), depois = minDe(itens.filter(x => x.faixa > fx));
+      const parte = dividirPeso(daFaixa, Math.max(livre - depois, aqui + depois > 0 ? livre * aqui / (aqui + depois) : 0));
+      for (const x of daFaixa) { const { k, npc, id, pesoUn, essencial, atual, quer, gatilho } = x; let qtd = Math.min(quer, Math.floor(parte.get(x) / pesoUn + 1e-6));
+        // bandagem garantida (é o que mantém vivo): abaixo do gatilho usa também a folga do loot, sem chegar à marca de mochila pesada (95%)
+        if (k === 'bandage' && qtd < 10 && atual < gatilho) qtd = Math.min(quer, Math.floor((pz.max * 0.94 - pz.atual - pesoExtra) / pesoUn + 1e-6));
+        if (qtd < quer && Date.now() - LS.get(`t.logPeso.${k}.${nome}`, 0) > 30 * 60e3) { LS.set(`t.logPeso.${k}.${nome}`, Date.now());
+          const falta = Math.ceil((quer - Math.max(0, qtd)) * pesoUn - 1e-6); log(`reabastecer: ${k} ${qtd < 10 ? 'não coube' : `coube em parte (${qtd} de ${quer})`}: faltam ${falta} de peso`); }
+        if (qtd < 10) continue;
+        l.push({ k, npc, id, pesoUn, qtd, essencial, atual }); livre = Math.max(0, livre - qtd * pesoUn); }
     }
     return l;
   };
@@ -914,7 +925,7 @@
   /* v6.8: guarda qual item puxou o personagem para a loja (item, quantidade, limite) */
   let ultGatilho = '';
   /* v8.9 R-v89-3 GATILHO POR UNIDADES: item usado com menos que o gatilho fixo. O aviso 'pouco' do jogo só vale com menos da metade da meta (nunca para reagente, v5.8.19, nem nos
-     20 min depois de comprar). Os 8 reagentes de magia ficam com reagAbaixoPiso (trava de 30 min, pisoGat). Devolve o motivo, ou '' se não está baixo. acabandoVip usa o mesmo cálculo. */
+     20 min depois de comprar). Os 8 reagentes de magia ficam com reagAbaixoPiso (trava de 30 min, pisoGat). Devolve o motivo, ou '' se não está baixo. */
   const itemBaixo = (k, sup, soEssencial) => { const v = { qtd: qtdSup(sup, k), pouco: !!sup[k]?.pouco };
     if (reagDeMagia(k) || (soEssencial && !lojaDe(k)[3] && k !== 'bandage')) return '';
     const lim = limiteBaixo(k), { meta } = estoqueDe(k); if (v.qtd < lim) return `${k} ${v.qtd} < ${lim}`;
@@ -934,16 +945,12 @@
       ultGatilho = r; return true; });
   };
 
-  /* v8.8 R-v88-2: itens essenciais do VIP zerados ou abaixo do piso, com o cálculo de precisaRepor(sup, true) mas sem as marcas dele (pisoGat, ultGatilho). A poção de cura não é
-     'essencial' na loja: entra aqui com a regra dos outros itens (precisa ter consumo medido). Devolve [{ k, nome, qtd }]. */
+  /* v8.8 R-v88-2: itens do VIP zerados ou quase: essenciais e a poção de cura (só com consumo medido). v8.9: o limite do aviso é 1/4 do gatilho (reagente 25, munição 62, bandagem 10):
+     o restock do jogo mantém ~50 de cada reagente, e com o gatilho inteiro o aviso sairia sempre. Devolve [{ k, nome, qtd }]. */
   const NOME_SUP = { bandage: 'bandagem', arrow: 'flecha', bolt: 'bolt', healPotion: 'poção de cura', ...Object.fromEntries(REAG_MAGO) };
-  const acabandoVip = sup0 => semRestockDoJogo(() => {
-    const sup = sup0 || {}, out = new Map();
-    const por = (k, qtd, nome) => { if (!out.has(k)) out.set(k, { k, nome: nome || NOME_SUP[k] || k, qtd }); };
-    for (const x of reagAbaixoPiso(sup)) por(x.k, x.qtd, x.nome);
-    const m = municaoBaixa(sup); if (m) por(m, sup[m]?.qtd ?? 0);
-    if (Object.keys(sup).length) for (const k of itensUsados(sup)) if (itemBaixo(k, sup, k !== 'healPotion')) por(k, qtdSup(sup, k));
-    return [...out.values()]; });
+  const acabandoVip = sup => semRestockDoJogo(() => !sup || !Object.keys(sup).length ? [] : [...itensUsados(sup)]
+    .filter(k => k === 'healPotion' || k === 'bandage' || (lojaDe(k)[3] && !(reagDeMagia(k) && !pisoReag())))
+    .map(k => ({ k, nome: NOME_SUP[k] || REAG_MAGO.find(([r]) => idReag(r) === idReag(k))?.[1] || k, qtd: qtdSup(sup, k) })).filter(x => x.qtd === 0 || x.qtd < estoqueDe(x.k).gatilho / 4));
 
   const motivoReab = pre => /^piso de reagente/.test(ultGatilho) ? ultGatilho : pre + ultGatilho; // v7.3: 'reabastecendo (piso de reagente: Black pearl 0 < 100)'
   let ultCompra = 0; // unidades da última compra

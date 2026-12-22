@@ -52,7 +52,7 @@ const cena=({c=MAGO,vip=false,cacando=true,peso='50/900',sup=cheio(),cfg={},ls={
   w.av=relogio(w);w.sup=x=>{d.querySelector('#sup').innerHTML=sups(x);};w.saiu=()=>w.cliques.includes('Stop');w.comprou=()=>w.cliques.includes('Buy');
   w.ciclo=async(n=1,passo=61e3)=>{for(let i=0;i<n;i++){w.av(passo);await w.__uoAuto.tick();}};return w;};
 const AV=/VIP: .* acabando em /g;const tx=(n,taxa)=>({['consumo.'+n]:{ult:null,taxa}});
-const PAD={reagente:{meta:1500,gatilho:100},reagenteMaisUsado:{meta:2000,gatilho:100},bandage:{meta:150,gatilho:40},arrow:{meta:1000,gatilho:250},bolt:{meta:1000,gatilho:250},healPotion:{meta:15,gatilho:4},curePotion:{meta:15,gatilho:4},refreshPotion:{meta:15,gatilho:4},manaPotion:{meta:15,gatilho:4},greaterManaPotion:{meta:250,gatilho:100},greaterIntelligencePotion:{meta:60,gatilho:15},greaterAgilityPotion:{meta:60,gatilho:15},greaterStrengthPotion:{meta:60,gatilho:15}};
+const PAD={reagente:{meta:1500,gatilho:100},reagenteMaisUsado:{meta:2000,gatilho:100},bandage:{meta:150,gatilho:40},arrow:{meta:1000,gatilho:250},bolt:{meta:1000,gatilho:250},healPotion:{meta:15,gatilho:4},curePotion:{meta:15,gatilho:4},refreshPotion:{meta:15,gatilho:4},manaPotion:{meta:15,gatilho:4},greaterManaPotion:{meta:250,gatilho:100},greaterIntelligencePotion:{meta:20,gatilho:5},greaterAgilityPotion:{meta:20,gatilho:5},greaterStrengthPotion:{meta:20,gatilho:5}};
 const ARCO={'arma.MinamotonoTame':'Composite Bow'},POCOES={healPotion:20,curePotion:20,refreshPotion:20,manaPotion:20};
 const S1=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='object'?v:{qtd:v}]));
 /* personagem parado (o ciclo não age): só as contas. peso = 'atual/máximo' */
@@ -80,31 +80,35 @@ const igual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 
   /* ---------- 2) compra por meta fixa ---------- */
   w=so(ARQ,{ls:{...ARCO,...tx('MinamotonoTame',POCOES)}});
-  t('2 estoque zero: compra a meta inteira', igual(w.tudo({arrow:0}),{arrow:1000,bandage:150,greaterManaPotion:250,greaterIntelligencePotion:60,greaterAgilityPotion:60,greaterStrengthPotion:60,healPotion:15,curePotion:15,refreshPotion:15,manaPotion:15}));
-  t('2 parcial: completa até a meta', igual(w.tudo({arrow:400,bandage:90,healPotion:3,curePotion:15,refreshPotion:15,manaPotion:200,agilityPotion:20,strengthPotion:60}),{arrow:600,bandage:60,greaterManaPotion:50,greaterIntelligencePotion:60,greaterAgilityPotion:40,healPotion:12}));
+  t('2 estoque zero: compra a meta inteira', igual(w.tudo({arrow:0}),{arrow:1000,bandage:150,greaterManaPotion:250,greaterIntelligencePotion:20,greaterAgilityPotion:20,greaterStrengthPotion:20,healPotion:15,curePotion:15,refreshPotion:15,manaPotion:15}));
+  t('2 parcial: completa até a meta', igual(w.tudo({arrow:400,bandage:90,healPotion:3,curePotion:15,refreshPotion:15,manaPotion:200,agilityPotion:5,strengthPotion:20}),{arrow:600,bandage:60,greaterManaPotion:50,greaterIntelligencePotion:20,greaterAgilityPotion:15,healPotion:12}));
   t('2 cheio (ou acima da meta): nada', igual(w.compra({arrow:1000,bandage:151,healPotion:15,curePotion:40,refreshPotion:15,manaPotion:15}),{}));
   t('2 falta menos de 10: não compra; 10: compra', igual(w.compra({arrow:991,bandage:140,healPotion:6,curePotion:15,refreshPotion:15,manaPotion:15}),{bandage:10}));w.u.stop();
-  w=so(MAGO);t('2 mago sem consumo medido: Blood moss, Mandrake, Nightshade e Black pearl até 2000, os outros 1500; sem bandagem, agilidade e força', igual(w.tudo({garlic:0}),{bloodMoss:2000,mandrakeRoot:2000,nightshade:2000,blackPearl:2000,sulfurousAsh:1500,spidersSilk:1500,garlic:1500,ginseng:1500,greaterManaPotion:250,greaterIntelligencePotion:60}));w.u.stop();
+  w=so(MAGO);t('2 mago sem consumo medido: Blood moss, Mandrake, Nightshade e Black pearl até 2000, os outros 1500; sem bandagem, agilidade e força', igual(w.tudo({garlic:0}),{bloodMoss:2000,mandrakeRoot:2000,nightshade:2000,blackPearl:2000,sulfurousAsh:1500,spidersSilk:1500,garlic:1500,ginseng:1500,greaterManaPotion:250,greaterIntelligencePotion:20}));w.u.stop();
   w=so(MAGO,{ls:tx('Stornhad',{garlic:100,ginseng:99,bloodMoss:145})});{const c=w.compra(cheio(Object.fromEntries(REAGS.map(k=>[k,0]))));t('2 mais usados com consumo medido: só os de 100/h ou mais', c.garlic===2000 && c.bloodMoss===2000 && REAGS.filter(k=>!/garlic|bloodMoss/.test(k)).every(k=>c[k]===1500));}w.u.stop();
   w=so(MAGO,{vip:true,ls:tx('Stornhad',{garlic:900,ginseng:800})});{const c=w.compra({garlic:0});t('2 conta VIP: a taxa medida não escolhe os mais usados (ordem fixa)', c.garlic===1500 && c.ginseng===1500 && ['bloodMoss','mandrakeRoot','nightshade','blackPearl'].every(k=>c[k]===2000));}w.u.stop();
   w=so(MAGO,{ls:tx('Stornhad',{garlic:50,ginseng:40,bloodMoss:30,mandrake:20,nightshade:10})});{const c=w.compra({garlic:0,mandrake:0});t('2 nenhum chega a 100/h: os 4 maiores', c.garlic===2000 && c.ginseng===2000 && c.bloodMoss===2000 && c.mandrake===2000 && c.nightshade===1500 && c.blackPearl===1500);}w.u.stop();
   w=so(MAGO,{ls:{...tx('Stornhad',{batWing:5,garlic:900,bandage:80,arrow:500}),'arma.Stornhad':'Gnarled staff'}});t('2 mago: outro reagente com consumo medido entra; bandagem e flecha não', igual(w.compra({...cheio({garlic:0}),graveDust:0,arrow:0}),{garlic:2000,batWing:1500}));w.u.stop();
-  w=so(GUER,{ls:{...tx('Elentari',{garlic:200,batWing:50,arrow:700,bolt:700,bandage:80}),'arma.Elentari':'Double Axe'}});t('2 guerreira de machado: nem reagente nem munição', igual(w.tudo({...cheio({garlic:0}),arrow:0,bolt:0}),{bandage:150,greaterIntelligencePotion:60,greaterAgilityPotion:60,greaterStrengthPotion:60}) && w.repor({...cheio({garlic:0}),arrow:0,bolt:0,bandage:150})==='');w.u.stop();
+  w=so(GUER,{ls:{...tx('Elentari',{garlic:200,batWing:50,arrow:700,bolt:700,bandage:80}),'arma.Elentari':'Double Axe'}});t('2 guerreira de machado: nem reagente nem munição', igual(w.tudo({...cheio({garlic:0}),arrow:0,bolt:0}),{bandage:150,greaterIntelligencePotion:20,greaterAgilityPotion:20,greaterStrengthPotion:20}) && w.repor({...cheio({garlic:0}),arrow:0,bolt:0,bandage:150})==='');w.u.stop();
   w=so(ARQ,{ls:{'arma.MinamotonoTame':'Heavy Crossbow',...tx('MinamotonoTame',{arrow:900})}});t('2 besta: só bolts', igual(w.compra({arrow:0,bolt:0,bandage:150}),{bolt:1000}));w.u.stop();
   for(const taxa of [2,2900]){w=so(ARQ,{ls:{...ARCO,...tx('MinamotonoTame',{arrow:taxa,bandage:Math.min(taxa,590)})}});t(`2 consumo medido de ${taxa}/h não muda a compra`, igual(w.compra({arrow:100,bandage:10}),{arrow:900,bandage:140}));w.u.stop();}
   w=so(ARQ,{cfg:{horasEstoque:20,reagenteMinimo:5000,estoqueFixo:{arrow:{meta:800,gatilho:200}}},ls:{...ARCO,...tx('MinamotonoTame',{arrow:700})}});t('2 meta do usuário vale; horasEstoque e reagenteMinimo salvos não contam', igual(w.compra({arrow:100,bandage:150}),{arrow:700}));w.u.stop();
   /* inteligência: fora do painel; com a mochila aberta conta pelo nome */
   const slot=(n,q)=>`<div class="container-slot container-slot-filled"><span role="img" aria-label="${n}"></span>${q>1?`<span class="container-item-amount">${q}</span>`:''}</div>`;
-  { const w=mk({...MAGO,corpo:`<div class="inventory-gump">Backpack 50/9000${slot('Greater Intelligence Potion',40)}${slot('Intelligence Potion',30)}${slot('Greater Mana Potion',100)}${slot('Lesser Mana Potion',200)}</div>`});const c=Object.fromEntries(w.__uoAuto._compras(S1(cheio({manaPotion:300}))).map(x=>[x.k,x.qtd]));
-    t('2 mochila aberta: conta as Greater pelo nome (as fracas não valem)', igual(c,{greaterManaPotion:150,greaterIntelligencePotion:20}));w.__uoAuto.stop(); }
-  w=so(MAGO,{ls:{'compraInt.Stornhad':{n:60,t:Date.now()-2*36e5}}});t('2 inteligência não legível: desconta a compra recente (12/h)', igual(w.tudo(cheio()),{greaterIntelligencePotion:24}));w.u.stop();
+  { const w=mk({...MAGO,corpo:`<div class="inventory-gump">Backpack 50/9000${slot('Greater Intelligence Potion',8)}${slot('Intelligence Potion',30)}${slot('Greater Mana Potion',100)}${slot('Lesser Mana Potion',200)}</div>`});const c=Object.fromEntries(w.__uoAuto._compras(S1(cheio({manaPotion:300}))).map(x=>[x.k,x.qtd]));
+    t('2 mochila aberta: conta as Greater pelo nome (as fracas não valem)', igual(c,{greaterManaPotion:150,greaterIntelligencePotion:12}));w.__uoAuto.stop(); }
+  w=so(MAGO,{ls:{'compraInt.Stornhad':{n:20,t:Date.now()-6*36e5}}});t('2 inteligência não legível: desconta a compra recente (2/h)', igual(w.tudo(cheio()),{greaterIntelligencePotion:12}));w.u.stop();
   /* peso */
   w=so(MAGO,{peso:'243/380'}); /* livre = 323 - 243 = 80 */
   { const c=w.tudo(Object.fromEntries(REAGS.map(k=>[k,0])));t('2 mochila sem espaço para tudo: cabe no peso livre, nenhum reagente fica sem, e as poções ficam de fora', Object.keys(c).length===8 && Object.values(c).every(q=>q>=99) && Object.values(c).reduce((a,q)=>a+q*0.1,0)<=80 && N(w,/reabastecer: greaterManaPotion não coube: faltam 250 de peso/g)===1);
     w.tudo({garlic:0});t('2 item que não coube: 1 log a cada 30 min', N(w,/greaterManaPotion não coube/g)===1);w.u.stop(); }
   w=so(MAGO,{peso:'243/380'});t('2 prioridade: reagente antes da Greater Mana, Greater Mana antes de Intelligence', igual(w.tudo(cheio({garlic:1000,manaPotion:0})),{garlic:500,greaterManaPotion:30}));w.u.stop();
-  w=so(MAGO,{peso:'243/380'});t('2 prioridade: o mais usado leva o que sobra; o outro, o mínimo de 200', igual(w.tudo(cheio({bloodMoss:0,garlic:0})),{bloodMoss:600,garlic:200}));w.u.stop();
+  w=so(MAGO,{peso:'243/380'});t('2 mesma faixa: divide na proporção do que falta (2000 x 1500)', igual(w.tudo(cheio({bloodMoss:0,garlic:0})),{bloodMoss:457,garlic:342}));w.u.stop();
   w=so(GUER,{peso:'243/380',ls:{...tx('Elentari',{garlic:900,arrow:2000,healPotion:20}),'arma.Elentari':'Katana'}});t('2 guerreira: bandagem, Greater Mana, e o resto não cabe', igual(w.tudo({bandage:0}),{bandage:150,greaterManaPotion:65}));w.u.stop();
+  w=so(MAGO,{peso:'50/380'});{const c=w.tudo(Object.fromEntries(REAGS.map(k=>[k,0])));t('2 mago zerado com 273 livres: os 8 divididos 2000:1500', ['bloodMoss','mandrakeRoot','nightshade','blackPearl'].every(k=>c[k]===390) && ['garlic','ginseng','spidersSilk','sulfurousAsh'].every(k=>c[k]===292) && Object.keys(c).length===8);}w.u.stop();
+  w=so(MAGO,{peso:'223/380'});t('2 divisão: quem ficaria abaixo de 2x o gatilho recebe o mínimo, o resto é proporcional', igual(w.compra(cheio({bloodMoss:0,mandrakeRoot:0,nightshade:0,garlic:1400,ginseng:0})),{bloodMoss:262,mandrakeRoot:262,nightshade:262,garlic:13,ginseng:200}));w.u.stop();
+  w=so(GUER,{peso:'278/380'});t('2 buffs: 45 livres para 60 = 15 de cada', igual(w.tudo({bandage:150,manaPotion:250}),{greaterIntelligencePotion:15,greaterAgilityPotion:15,greaterStrengthPotion:15}));w.u.stop();
+  w=so(ARQ,{peso:'278/380',ls:ARCO});t('2 munição e bandagem juntas: a bandagem garante 2x o gatilho (80)', igual(w.tudo({arrow:300,bandage:0}),{arrow:370,bandage:80}));w.u.stop();
   w=so(MAGO,{peso:'322/380'});t('2 mochila quase cheia: nada além do peso livre', Object.values(w.tudo(cheio({garlic:0,manaPotion:0}))).reduce((a,q)=>a+q*0.1,0)<=1);w.u.stop();
   w=so(GUER,{peso:'340/380'});t('2 bandagem garantida: sem peso livre ainda compra, só abaixo do gatilho', igual(w.tudo({bandage:39}),{bandage:111}) && igual(w.tudo({bandage:40}),{}));w.u.stop();
   w=so(GUER,{peso:'350/380'});t('2 bandagem garantida não chega à marca de mochila pesada (357 de 380)', igual(w.tudo({bandage:0}),{bandage:72}));w.u.stop();
@@ -114,7 +118,7 @@ const igual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   w=lojaViva(cena({peso:'100/380',cacando:false,sup:cheio({garlic:0,bloodMoss:0,manaPotion:0})}));await w.__uoAuto._reabastecer('t');
   t('2 em sequência: reagentes e depois Greater Mana, sem passar de 323 de peso', igual(w.compras.map(c=>c[0]),['bloodmoss','garlic']) || (w.compras[0][0]==='bloodmoss' && w.compras[1][0]==='garlic' && w.pesoAgora()<=323 && w.pesoAgora()>=313));
   t('2 peso por unidade medido, 1 log por item', N(w,/peso por unidade medido: garlic 0\.1/g)===1 && J(w,'pesoUn.Stornhad').bloodMoss===0.1);w.__uoAuto.stop();
-  w=lojaViva(cena({peso:'100/1000',cacando:false,sup:cheio({manaPotion:100})}));await w.__uoAuto._reabastecer('t');t('2 poção só tem o passo +10: compra a quantidade exata', w.levou('greatermana')===150 && w.levou('greaterintelligence')===60 && J(w,'compraInt.Stornhad').n===60);w.__uoAuto.stop();
+  w=lojaViva(cena({peso:'100/1000',cacando:false,sup:cheio({manaPotion:100})}));await w.__uoAuto._reabastecer('t');t('2 poção só tem o passo +10: compra a quantidade exata', w.levou('greatermana')===150 && w.levou('greaterintelligence')===20 && J(w,'compraInt.Stornhad').n===20);w.__uoAuto.stop();
   w=lojaViva(cena({peso:'100/380',cacando:false,sup:cheio({bloodMoss:0,garlic:0,manaPotion:0})}),{real:{bloodmoss:0.12}});await w.__uoAuto._reabastecer('t');
   t('2 peso real maior que o assumido: o peso relido corrige os itens seguintes', w.levou('bloodmoss')>0 && w.levou('garlic')<1500 && w.pesoAgora()<=323+w.levou('bloodmoss')*0.02 && /peso por unidade medido: bloodMoss 0\.12/.test(LOG(w)));w.__uoAuto.stop();
   w=lojaViva(cena({peso:'100/380',cacando:false,sup:cheio({bloodMoss:0,garlic:0,manaPotion:0})}),{pesoFixo:true});await w.__uoAuto._reabastecer('t');
@@ -150,14 +154,16 @@ const igual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   w=so(GUER,{ls:{'falhaItem.bandage':Date.now()-5*36e5}});t('3 loja sem o item há menos de 6 h: não puxa', w.repor({bandage:0})==='');S(w,'falhaItem.bandage',Date.now()-7*36e5);t('3 …depois de 6 h volta a puxar', w.repor({bandage:0})!=='');w.u.stop();
 
   w=so(GUER,{ls:{'compraInt.Elentari':{n:60,t:Date.now()}}});const G=o=>({bandage:150,manaPotion:250,agilityPotion:60,strengthPotion:60,...o});
-  t('3 Greater: 100 de mana e 15 de buff não puxam; 99 e 14 puxam, só fora do grupo', w.repor(G({manaPotion:100,agilityPotion:15}),false)==='' && w.repor(G({manaPotion:99,strengthPotion:14}),true)==='' && w.repor(G({manaPotion:99}),false)==='greaterManaPotion 99 < 100' && w.repor(G({strengthPotion:14}),false)==='greaterStrengthPotion 14 < 15');
+  t('3 Greater: 100 de mana e 5 de buff não puxam; 99 e 4 puxam, só fora do grupo', w.repor(G({manaPotion:100,agilityPotion:5}),false)==='' && w.repor(G({manaPotion:99,strengthPotion:4}),true)==='' && w.repor(G({manaPotion:99}),false)==='greaterManaPotion 99 < 100' && w.repor(G({strengthPotion:4}),false)==='greaterStrengthPotion 4 < 5');
   t('3 painel vazio não vale como zero; bandagem ausente do painel vale', w.repor({})==='' && w.repor({manaPotion:250})==='bandage 0 < 40');w.u.stop();
 
   /* ciclo completo: v8.8 com o novo cálculo */
   w=cena({sup:cheio({garlic:99})});await w.ciclo();t('3 sem VIP: 99 de um reagente tira da caçada e compra', w.saiu() && w.comprou() && /reabastecendo \(piso de reagente: Garlic 99 < 100\)/.test(LOG(w)) && /comprou \d+ garlic/.test(LOG(w)));w.__uoAuto.stop();
   w=cena({sup:cheio({garlic:101})});await w.ciclo(3);t('3 sem VIP: 101 não tira da caçada', !w.saiu());w.__uoAuto.stop();
-  w=cena({vip:true,sup:cheio({garlic:99})});await w.ciclo(15);t('3 VIP caçando com 99: não sai, avisa 1x', !w.saiu() && N(w,AV)===1);w.__uoAuto.stop();
-  w=cena({vip:true,sup:cheio({garlic:101})});await w.ciclo(3);t('3 VIP caçando com 101: nem avisa', !w.saiu() && N(w,AV)===0);w.__uoAuto.stop();
+  for(const [c,q,ls,o] of [[MAGO,'garlic 25',{},cheio({garlic:25})],[ARQ,'arrow 63',ARCO,{arrow:63,bandage:150}],[GUER,'bandage 10',{},{bandage:10}]]){
+    w=cena({c,vip:true,ls,sup:o});await w.ciclo(3);t(`3 VIP caçando com ${q}: nem sai nem avisa (1/4 do gatilho)`, !w.saiu() && N(w,AV)===0);w.__uoAuto.stop();
+    const o2={...o,[q.split(' ')[0]]:+q.split(' ')[1]-1};w=cena({c,vip:true,ls,sup:o2});await w.ciclo(15);t(`3 …uma unidade a menos: avisa 1x e não sai`, !w.saiu() && N(w,AV)===1);w.__uoAuto.stop(); }
+  w=cena({c:{...MAGO},vip:true,sup:(({mandrakeRoot,...r})=>({...r,mandrake:3}))(cheio())});await w.ciclo();t('3 aviso do VIP com o nome do reagente', /VIP: Mandrake root acabando em Stornhad \(3\)/.test(LOG(w)));w.__uoAuto.stop();
   w=cena({vip:true,sup:cheio({garlic:0})});await w.ciclo(10);{const a=w.saiu();await w.ciclo(2);t('3 VIP com item zerado: só sai depois de 10 min', !a && w.saiu() && w.comprou());}w.__uoAuto.stop();
   w=cena({vip:true,cacando:false,sup:cheio({garlic:99})});await w.ciclo();t('3 VIP fora da caçada: compra', w.comprou());w.__uoAuto.stop();
 

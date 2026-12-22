@@ -53,8 +53,10 @@ Commit na v5.8-dev (sem push) e hand-back curto: mudanças por item, resultados,
 
 ## Adendo (22/12, ajustes do usuário durante a construção; valem sobre o texto acima)
 - Reagentes: meta 1500 cada; mais usados 2000 (Blood moss, Mandrake root, Nightshade, Black pearl; em conta sem VIP com consumo medido, os de 100/h ou mais, ou os 4 maiores). Gatilho 100 para todos.
-- Greater Mana 250/100, todas as classes. Greater Intelligence 60/15, todas; Greater Agility e Strength 60/15, menos mago.
+- Greater Mana 250/100, todas as classes. Greater Intelligence 20/5, todas; Greater Agility e Strength 20/5, menos mago (as Greater duram 30 min, texto do cliente).
 - Compra (R-v89-2): estoque lido na hora; um item por vez, relendo o peso; só o que cabe no peso livre. Prioridade: reagentes (mais usados primeiro), munição, bandagem; Greater Mana; poções de atributo;
   outras poções. Item que não couber: log 1x/30 min com o peso que falta. Peso ilegível ou mochila pesada: não compra. Peso por unidade medido: log 1x por item e personagem.
+- Dentro da mesma faixa o espaço é dividido na proporção da falta, com mínimo de 2x o gatilho para os essenciais.
+- Aviso do VIP só abaixo de gatilho/4 ou zerado.
 - Item bloqueado na loja: `falhaItem` (6 h) e log do motivo.
 - A taxa de consumo subestima em conta VIP com restock do jogo: não usada ali para escolher os mais usados.
