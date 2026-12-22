@@ -4,7 +4,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'));
 const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'));
-const API85=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v87.json'),'utf8')))) /* v8.6 */; // v8.5: versões seguintes podem ADICIONAR chaves (em tests/api-v85.json)
+const API85=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v90.json'),'utf8')))) /* v8.6 */; // v8.5: versões seguintes podem ADICIONAR chaves (em tests/api-v85.json)
 /* mesmo harness da tests/v83.js: hm = hora BRT simulada (hh:mm[:ss]); corpo = HTML extra; chars; cfg salva; ls = chaves uoAuto.* gravadas antes; pre(w) antes do script;
    energia = texto do tempo de energia do retrato; semDono = não grava o selo de outra aba (o tick desta aba age) */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
