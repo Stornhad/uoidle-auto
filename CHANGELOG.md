@@ -4,6 +4,22 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v9.0 (22/12)
+
+v9.0 = v8.9 + vigia de ociosidade + aviso na 1ª janela escondida + diag(). Congelada: só correções de falha comprovada no log.
+Pedido: o usuário não pode descobrir horas depois que uma conta ficou parada. Nada muda em caçada, reabastecimento, boss, virtudes ou rotação. Mudanças marcadas com `v9.0` no script.
+
+- **R-v90-1 janela escondida**: ALERTA já no 1º carregamento preso (antes só no 2º), no máx. 1 a cada 30 min por conta. A espera pela janela visível continua a partir do 2º;
+  se ele vier dentro dos 30 min, a linha fica só no log, sem ALERTA. O envio do webhook usa `keepalive`, porque a página recarrega logo depois do aviso.
+- **R-v90-2 vigia de ociosidade**: mais de 25 min sem caçar = 1 ALERTA (máx. 1/h por conta) com o motivo mais provável, nesta ordem: script pausado; janela escondida ou sem foco na tela de
+  personagens; sem energia em todos; sem grupo seguro; loja, reparo ou reabastecimento bloqueado; não identificado (com a última linha do log). O relógio para, sem zerar, na pausa de morte,
+  na janela do boss (hh:55 a hh:05), na troca de personagem e em compra ou reparo (até 10 min). O tempo fica gravado e resiste a recargas; pausar, retomar ou ficar mais de 10 min com o jogo
+  fechado zera. Script pausado há mais de 30 min: 1 ALERTA por pausa e mais um a cada 2 h, em qualquer horário (se o de ociosidade já avisou essa pausa, conta como ele).
+- **R-v90-3 `__uoAuto.diag()`**: um JSON de até 1500 caracteres com o estado da conta. Só leitura.
+- **R-v90-4**: README com a seção 'Avisos externos'. O teste do aviso é o `__uoAuto.testarWebhook()`, que já existia.
+
+API `window.__uoAuto`: a da v8.9 mais `diag` (tests/api-v90.json).
+
 ## v8.9 (22/12)
 
 Pedido: as saídas para comprar eram medidas por peso e consumo; agora cada item tem uma quantidade fixa. Mudanças marcadas com `v8.9` no script.

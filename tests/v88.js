@@ -4,6 +4,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(process.env.UOAUTO_SRC||path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API87=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v87.json'),'utf8'));
 const API88=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v88.json'),'utf8'));
+const API90=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v90.json'),'utf8')); // v9.0: versões seguintes podem ADICIONAR chaves
 /* mesmo harness da tests/v87.js (hm = hora BRT simulada; semDono = o tick desta aba age) */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">${energia}</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -45,7 +46,7 @@ const AV=/VIP: .* acabando em /g;const usoB={'consumo.Elentari':{ult:null,taxa:{
   /* ---------- 0) versão, API, CHANGELOG ---------- */
   t('@version 8.8+ e constante interna igual', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.8;})());
   t('CHANGELOG com o bloco v8.8', /^## v8\.8 \(22\/12\)/m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
-  { const w=mk(),ks=Object.keys(w.__uoAuto);t('API da v8.7 intacta e igual a tests/api-v88.json', API87.every(k=>ks.includes(k)) && ks.slice().sort().join()===API88.slice().sort().join());
+  { const w=mk(),ks=Object.keys(w.__uoAuto);t('API da v8.7 intacta e igual a tests/api-v88.json', API87.every(k=>ks.includes(k)) && API88.every(k=>ks.includes(k)) && ks.every(k=>API90.includes(k)));
     t('chave nova ligada por padrão', w.__uoAuto.cfg.vipNaoSaiParaReabastecer===true); w.__uoAuto.stop(); }
 
   /* ---------- 1) VIP não sai da caçada para comprar ---------- */

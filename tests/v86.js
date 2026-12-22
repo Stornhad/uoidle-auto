@@ -4,7 +4,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(process.env.UOAUTO_SRC||path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API85=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'));
 const API86=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8'));
-const API87=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v87.json'),'utf8')); // v8.7: versões seguintes podem ADICIONAR chaves (em tests/api-v87.json)
+const API87=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v90.json'),'utf8')); // v8.7: versões seguintes podem ADICIONAR chaves (em tests/api-v87.json)
 /* mesmo harness da tests/v85.js (hm = hora BRT simulada; semDono = o tick desta aba age); w.niveis = cliques em .hunt-nivel */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">${energia}</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;

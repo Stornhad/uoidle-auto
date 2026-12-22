@@ -4,7 +4,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(process.env.UOAUTO_SRC||path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'));
 const API85=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'));
-const API86=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v87.json'),'utf8'))); // v8.6: versões seguintes podem ADICIONAR chaves (em tests/api-v86.json)
+const API86=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v90.json'),'utf8'))); // v8.6: versões seguintes podem ADICIONAR chaves (em tests/api-v86.json)
 /* mesmo harness da tests/v84.js (hm = hora BRT simulada; semDono = o tick desta aba age); w.niveis = cliques em .hunt-nivel */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">${energia}</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -77,12 +77,12 @@ const selo=w=>w.document.getElementById('uoauto-badge');const vermelho=w=>/170, 
   { const w=mk({hm:'15:55',ls:pausa(),semDono:true});const u=w.__uoAuto,av=relogio(w);await u.tick();
     w.hm='16:04:59';await u.tick();const a=vermelho(w);w.hm='16:05';await u.tick();
     t('2 vermelho até 16:04:59; às 16:05 volta ao selo normal, ainda pausado', a && !vermelho(w) && /pausado há/.test(selo(w).textContent) && J(w,'pausado')===true && N(w,/ALERTA: script pausado/g)===1);
-    av(4*36e5);w.hm='19:51';await u.tick();t('2 boss seguinte (20:00): novo alerta', N(w,/ALERTA: script pausado/g)===2);
+    av(4*36e5);w.hm='19:51';await u.tick();t('2 boss seguinte (20:00): novo alerta', N(w,/ALERTA: script pausado e o boss/g)===2); // v9.0: o aviso de pausa de mais de 30 min é outro ALERTA
     u.retomar();t('2 retomar (você): selo volta ao normal', !vermelho(w) && J(w,'pausado')===false); u.stop(); }
   { const w=mk({hm:'15:55',semDono:false});w.__uoAuto._amostra();t('2 sem pausa: nenhum alerta', !/script pausado/.test(LOG(w)));
     w.__uoAuto.pausar();t('2 pausar às 15:55: alerta na hora', N(w,/ALERTA: script pausado e o boss das 16:00 começa em 5 min/g)===1 && vermelho(w)); w.__uoAuto.stop(); }
   { const w=mk({hm:'10:30',ls:pausa(135),semDono:true});const n=J(w,'log',[]).length;await w.__uoAuto.tick();
-    t("2 pausa longa fora do boss: 'pausado há 2h 15m', sem log extra", /pausado há 2h 15m/.test(selo(w).textContent) && !vermelho(w) && J(w,'log',[]).length===n); w.__uoAuto.stop(); }
+    t("2 pausa longa fora do boss: 'pausado há 2h 15m'; no log só o ALERTA de pausa longa (v9.0)", /pausado há 2h 15m/.test(selo(w).textContent) && !vermelho(w) && J(w,'log',[]).length===n+1 && N(w,/ALERTA: script pausado há 135 min; retome ou ignore/g)===1); w.__uoAuto.stop(); }
   { const env=[];const w=mk({hm:'15:50',ls:pausa(),cfg:{webhookUrl:'https://exemplo.test/x',webhookTipo:'generico'},pre:x=>{x.fetch=async(u,o)=>{env.push(o.body);return {ok:true,status:200};};}});
     w.__uoAuto._amostra();await new Promise(r=>setTimeout(r,20));t('2 com webhook: o alerta também é enviado', env.some(b=>/script pausado e o boss das 16:00/.test(String(b)))); w.__uoAuto.stop(); }
 

@@ -2,7 +2,7 @@
 // UOAUTO_SRC=<arquivo> roda os mesmos testes sobre outra cópia do script (usado nas mutações).
 const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=require('path');
 const code=fs.readFileSync(process.env.UOAUTO_SRC||path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
-const ler=f=>fs.readFileSync(path.join(__dirname,f),'utf8');const API88=JSON.parse(ler('api-v88.json')),API89=JSON.parse(ler('api-v89.json'));
+const ler=f=>fs.readFileSync(path.join(__dirname,f),'utf8');const API88=JSON.parse(ler('api-v88.json')),API89=JSON.parse(ler('api-v89.json')),API90=JSON.parse(ler('api-v90.json')); // v9.0: versões seguintes podem ADICIONAR chaves
 /* mesmo harness da tests/v88.js (hm = hora BRT simulada; semDono = o tick desta aba age) */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">${energia}</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -64,7 +64,7 @@ const igual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   /* ---------- 0) versão, API, CHANGELOG ---------- */
   t('@version 8.9+ e constante interna igual', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.9;})());
   t('CHANGELOG com o bloco v8.9', /^## v8\.9 \(22\/12\)/m.test(ler('../CHANGELOG.md')));
-  { const w=mk(),ks=Object.keys(w.__uoAuto);t('API da v8.8 intacta e igual a tests/api-v89.json', API88.every(k=>ks.includes(k)) && ks.slice().sort().join()===API89.slice().sort().join()); w.__uoAuto.stop(); }
+  { const w=mk(),ks=Object.keys(w.__uoAuto);t('API da v8.8 intacta e igual a tests/api-v89.json', API88.every(k=>ks.includes(k)) && API89.every(k=>ks.includes(k)) && ks.every(k=>API90.includes(k))); w.__uoAuto.stop(); }
 
   /* ---------- 1) estoqueFixo ---------- */
   w=so(GUER);t('1 padrões', igual(w.u.cfg.estoqueFixo,PAD));
