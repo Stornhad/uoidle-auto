@@ -9,11 +9,12 @@ https://raw.githubusercontent.com/Stornhad/uoidle-auto/main/uoidle-auto.user.js
 
 Ou cole o arquivo inteiro no lugar do script instalado no Tampermonkey e salve. Mantenha uma cópia só por navegador.
 
-## Regras atuais (v8.7)
+## Regras atuais (v8.8)
 - **Boss do Doom Gauntlet**: entra em todos (00, 04, 08, 12, 16 e 20h, horário de Brasília). Entrar é livre e dá ouro e XP; o ticket de cada boss vai para a metade de cima em dano. Só o Dark Father (00h) pede 5 tickets, gastos ao entrar.
 - **Quem vai ao boss**: o personagem de maior nível com energia, ou o que fica melhor colocado em dano (`bossPorDesempenho`, com 3 ou mais bosses registrados). `personagemGauntlet: 'Nome'` fixa um.
 - **Virtudes**: Compassion, Spirituality, Honesty, Justice e Valor, nessa ordem. Valor só em quem pode ir ao boss. Só a falta de Compassion/Spirituality deixa a caçada conservadora.
 - **Dificuldade**: escolhida só ao abrir a caçada; nunca muda com ela em andamento.
+- **Conta VIP**: não sai da caçada para comprar nem para coletar; o jogo repõe (marque os itens em Hunting bot > VIP auto restock) e o script só sai para comprar se um item essencial ficar zerado por mais de 10 min (`vipNaoSaiParaReabastecer: false` desliga).
 - **Grupo escolhido por você** é mantido. O script nunca vende, solta ou destrói itens, não usa o banco e não distribui pontos.
 
 ## Comandos úteis (console da aba do jogo)

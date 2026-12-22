@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      8.7
+// @version      8.8
 // @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
@@ -31,13 +31,15 @@
            tela de vitória, resumo por boss e painel de antes no log; 'retomar agora' no aviso de pausa.
      v8.7: virtude Valor (+10% de dano no boss do Doom, 24 h) mantida em quem pode ir ao boss; lugar e dano de cada boss guardados (bossLugares()) e usados na escolha do personagem
            do boss; energia registrada em cada boss (só registro); alerta de ticket explica a regra do dano; '[TAG] Nome' vale como personagem seu.
+     v8.8: na conta VIP o script não sai da caçada para comprar nem para coletar (o jogo repõe: Hunting bot > VIP auto restock); só avisa se algo estiver acabando e só sai para
+           comprar se um item essencial ficar zerado por mais de 10 min (vipNaoSaiParaReabastecer: false volta ao comportamento anterior).
      Índice de seções (banners "===== NOME =====" ao longo do arquivo, na ordem em que aparecem):
        CONFIGURAÇÃO · LEITURA DO JOGO (bestiário e XP esperado) · UTILITÁRIOS · LEITURA DO JOGO (janelas e menus) · REPARO / REABASTECIMENTO ·
        ROTINAS (correio, diária, Prey) · LEITURA DO JOGO (guilda) · TROCA DE PERSONAGEM · LEITURA DO JOGO (wiki) · MORTE E PROMPTS ·
        EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
        TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
        TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.7';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.8';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -96,6 +98,7 @@
     lerAmigos: true,        // v5.9.26: lê a lista de amigos (online, caçando onde) junto com a guilda
     fichaJogo: true,        // v5.9.26: confere o nível recomendado da ficha do jogo ('?') antes de abrir caçada própria
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
+    vipNaoSaiParaReabastecer: true, // v8.8 R-v88-1: conta VIP caçando não sai para comprar (o 'VIP auto restock' do jogo repõe); false = como na v8.7
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
     reagenteMinimo: 500,    // v5.8.19: estoque mínimo de cada reagente usado
     reagPiso: 200,          // v7.3: mago: reagente de magia abaixo disto dispara a reposição mesmo sem consumo medido (cai com o peso livre; 0 desliga)
@@ -650,7 +653,7 @@
   const nomePersonagem = () => { const n = (q('.chrome-portrait-wrap')?.parentElement?.innerText.split('\n')[1] || '').trim(); if (!n || nomeValido(n)) return n; logNomeInvalido(n); return ''; };
   /* v8.6 R-v86-1: chaves já gravadas com nome inválido. Só famílias de chave por personagem (ou texto de carregamento em qualquer chave); um nome desconhecido com espaço, hífen, ' ou _
      (existem no jogo: 'Yuri KC', 'Death-Knight') NÃO é apagado. */
-  const RE_CHAVE_CHAR = /^uoAuto\.(alertaEquip|amigosOnline|arma|bossLugar|bossVitoria|consertando|consumo|disjSolo|energiaBoss|equip|equipBom|equipEspera|faltaEp|faltaEquip|famFraca|fbUlt|guilda|mortes\.(?:hist|sig|lido)|parado|paradoProprio|pausa|pausaSair|perdas|pesado|pisoGat|portao|prog|proprioAberto|resumoBoss|semEquip|semGrupoEspera|semGrupoProtecao|semProprio|semProprioFam|semSoloProx|sessoesMob|snapEquip|ticketBoss|vestiuOk|vetoFam|vetoSpawn|virtMorte\.[^.]+|virtPend|virtTodas)\.(.*)$/;
+  const RE_CHAVE_CHAR = /^uoAuto\.(alertaEquip|amigosOnline|arma|bossLugar|bossVitoria|consertando|consumo|disjSolo|energiaBoss|equip|equipBom|equipEspera|faltaEp|faltaEquip|famFraca|fbUlt|guilda|mortes\.(?:hist|sig|lido)|parado|paradoProprio|pausa|pausaSair|perdas|pesado|pisoGat|portao|prog|proprioAberto|resumoBoss|semEquip|semGrupoEspera|semGrupoProtecao|semProprio|semProprioFam|semSoloProx|sessoesMob|snapEquip|ticketBoss|vestiuOk|vetoFam|vetoSpawn|vipSup|virtMorte\.[^.]+|virtPend|virtTodas)\.(.*)$/;
   const limparNomesInvalidos = () => { const fora = [];
     for (const k of Object.keys(localStorage)) { if (!k.startsWith('uoAuto.')) continue; const m = RE_CHAVE_CHAR.exec(k), n = m ? m[2] : k.slice(k.lastIndexOf('.') + 1);
       if (n && !RE_CARREGANDO_NOME.test(n) && nomeConhecido(n)) continue;
@@ -706,7 +709,9 @@
   /* v5.9.3: munição pela arma na mão (lida no equipamento): besta = só bolts; arco = só arrows */
   /* v8.6 R-v86-2: a munição só vale com a arma certa na mão (a Elentari, de machado, comprou 3.472 flechas em 5 min): arrow = arco, bolt = besta; outra arma ou arma desconhecida = inútil */
   const municaoInutil = k => (k === 'arrow' || k === 'bolt') && municaoDaArma() !== k;
-  const jogoCuida = k => cfg.restockDoJogo === true && temVip() && (/potion/i.test(k) || ehReag(k)); // v5.9.3: o restock VIP compra reagentes e poções sem sair da caçada; bandagem e munição continuam com o script
+  let ignoraRestock = false; // v8.8 R-v88-2: true só dentro de semRestockDoJogo (rede de segurança do VIP: o item que o jogo devia repor e não repôs)
+  const semRestockDoJogo = f => { ignoraRestock = true; try { return f(); } finally { ignoraRestock = false; } };
+  const jogoCuida = k => !ignoraRestock && cfg.restockDoJogo === true && temVip() && (/potion/i.test(k) || ehReag(k)); // v5.9.3: o restock VIP compra reagentes e poções sem sair da caçada; bandagem e munição continuam com o script
   const lerSuprimentos = async () => {
     const b = q('.chrome-suprimentos-botao'); if (!b) return null;
     const aberto = b.getAttribute('aria-expanded') === 'true';
@@ -855,18 +860,33 @@
   const usaBandagem = () => { const c = String(classeEfetiva() || '').trim(); return !!c && !/mage|mago/i.test(c); };
   /* v6.8: guarda qual item puxou o personagem para a loja (item, quantidade, consumo/h) e só obedece ao aviso 'pouco' do jogo se o estoque durar menos de 1 h (a Minamoto saiu com ~1.100 a 1.500 flechas, ~1,5 a 2 h de uso) */
   let ultGatilho = '';
+  /* v8.8: regra por item e munição da arma, separadas de precisaRepor sem mudança (acabandoVip usa o mesmo cálculo) */
+  const itemBaixo = (k, v, tx, soEssencial) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
+      if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
+      if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
+      return (v.pouco && v.qtd < Math.max(30, t)) || v.qtd < t * 0.5; };
+  const municaoBaixa = sup => { const m = municaoDaArma(); return m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30 ? m : null; };
   const precisaRepor = (sup, soEssencial) => {
     if (sup && !usaBandagem()) { sup = { ...sup }; delete sup.bandage; } // v5.9.24: mago não usa bandagem (Stornhad saiu da caçada e comprou 91)
     const tx = taxasArma();
     { const ab = reagAbaixoPiso(sup), pg = LS.get('pisoGat.' + nomePersonagem(), {}), agora = Date.now(); // v7.3: piso de reagente do mago; o mesmo item não puxa de novo por 30 min (compra que falhou não vira loop)
       const novos = Date.now() - LS.get('t.reab', 0) < 20 * 60e3 ? [] : ab.filter(x => !(pg[x.k] > agora - 30 * 60e3));
       if (novos.length) { ultGatilho = `piso de reagente: ${novos.map(x => `${x.nome} ${x.qtd} < ${x.piso}`).join(', ')}`; for (const x of novos) pg[x.k] = agora; LS.set('pisoGat.' + nomePersonagem(), pg); return true; } }
-    { const m = municaoDaArma(); if (m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30) { ultGatilho = `${m} ${sup[m]?.qtd ?? 0} (menos de 30, munição da arma)`; return true; } } // v5.9.18: sem munição da arma na mão = volta para comprar
-    return Object.entries(sup || {}).some(([k, v]) => { const r = (() => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
-      if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
-      if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
-      return (v.pouco && v.qtd < Math.max(30, t)) || v.qtd < t * 0.5; })(); if (r) ultGatilho = `${k} ${v.qtd} (consumo ${Math.round(tx[k] || 0)}/h${v.pouco ? ', aviso do jogo' : ''})`; return r; });
+    { const m = municaoBaixa(sup); if (m) { ultGatilho = `${m} ${sup[m]?.qtd ?? 0} (menos de 30, munição da arma)`; return true; } } // v5.9.18: sem munição da arma na mão = volta para comprar
+    return Object.entries(sup || {}).some(([k, v]) => { const r = itemBaixo(k, v, tx, soEssencial); if (r) ultGatilho = `${k} ${v.qtd} (consumo ${Math.round(tx[k] || 0)}/h${v.pouco ? ', aviso do jogo' : ''})`; return r; });
   };
+
+  /* v8.8 R-v88-2: itens essenciais do VIP zerados ou abaixo do piso, com o cálculo de precisaRepor(sup, true) mas sem as marcas dele (pisoGat, ultGatilho). A poção de cura não é
+     'essencial' na loja: entra aqui com a regra dos outros itens (precisa ter consumo medido). Devolve [{ k, nome, qtd }]. */
+  const NOME_SUP = { bandage: 'bandagem', arrow: 'flecha', bolt: 'bolt', healPotion: 'poção de cura', ...Object.fromEntries(REAG_MAGO) };
+  const acabandoVip = sup0 => semRestockDoJogo(() => {
+    const sup = { ...(sup0 || {}) }, out = new Map(), tx = taxasArma(); if (!usaBandagem()) delete sup.bandage;
+    const por = (k, qtd, nome) => { if (!out.has(k)) out.set(k, { k, nome: nome || NOME_SUP[k] || k, qtd }); };
+    const recente = Date.now() - LS.get('t.reab', 0) < 20 * 60e3; // comprou há pouco: como em precisaRepor, o piso de reagente espera (zerado conta sempre)
+    for (const x of reagAbaixoPiso(sup)) if (x.qtd === 0 || !recente) por(x.k, x.qtd, x.nome);
+    const m = municaoBaixa(sup); if (m) por(m, sup[m]?.qtd ?? 0);
+    for (const [k, v] of Object.entries(sup)) if (itemBaixo(k, v, tx, true) || (k === 'healPotion' && itemBaixo(k, v, tx, false))) por(k, v.qtd);
+    return [...out.values()]; });
 
   const motivoReab = pre => /^piso de reagente/.test(ultGatilho) ? ultGatilho : pre + ultGatilho; // v7.3: 'reabastecendo (piso de reagente: Black pearl 0 < 200)'
   const comprar = async (npc, id, qtd, essencial = false) => { // v8.4 S4: essencial (bandagem/munição/reagente) para a reserva das virtudes
@@ -1000,18 +1020,24 @@
   };
 
   let comprando = false;
-  const reabastecer = async (motivo) => {
+  /* v8.8 R-v88-1 VIP NÃO SAI DA CAÇADA PARA COMPRAR: o 'VIP auto restock' do jogo repõe sem sair. Vale para toda chamada de reabastecer() com o personagem caçando, menos a troca de
+     personagem (vai sair de qualquer jeito) e o item essencial zerado há mais de 10 min (cuidarSupVip). Fora da caçada compra normalmente. */
+  const vipFicaNaCacada = () => cfg.vipNaoSaiParaReabastecer !== false && temVip() && cacando();
+  const reabastecer = async (motivo, { trocando = false, zerado = null } = {}) => {
     if (!cfg.reabastecer || comprando) return false;
+    if (!trocando && !zerado && vipFicaNaCacada()) return false; // v8.8 R-v88-1
     if (quietoBoss() && logQuieto('reabastecer')) return false; // v8.4 B6
     const sup = await lerSuprimentos();
     /* v8.4 S3 (parte1 A2): leitura de suprimentos vazia ou que falhou NUNCA vira 'estoque zero' (comprava 500 de cada reagente a cada ida à cidade): aborta, log 1x/h */
     if (!sup || !Object.keys(sup).length) { if (Date.now() - LS.get('t.logSupVazio', 0) > 36e5) { LS.set('t.logSupVazio', Date.now()); log(`reabastecer (${motivo}): não consegui ler os suprimentos (${sup ? 'painel vazio' : 'botão de suprimentos não encontrado'}): não compro nada`); } return false; }
-    const lista = listaDeCompras(sup);
+    const lista = zerado ? semRestockDoJogo(() => listaDeCompras(sup)) : listaDeCompras(sup);
     if (!lista.length) return false;
+    if (zerado && ((sup[zerado.k]?.qtd ?? 0) > 0 || !lista.some(x => x.k === zerado.k))) return false; // v8.8: o jogo já repôs, ou não dá para comprar o item (peso): não sai à toa
     comprando = true;
     try {
       const estavaEmGrupo = emGrupo();
       if (Date.now() - LS.get('t.falhaLoja', 0) < 10 * 60e3) return false; // falhou há pouco: espera
+      if (zerado) log(`VIP: ${zerado.nome} zerado por 10 min; saio para comprar`); // v8.8 R-v88-2
       await sairDaCacaEsperar();
       log(`reabastecendo (${motivo})`); LS.set('t.reab', Date.now()); diaContar(nomePersonagem(), 'reposicoes'); // v7.3: diário
       let falhou = false;
@@ -1022,6 +1048,26 @@
       if (estavaEmGrupo && emGrupo()) await voltarAoGrupo('reabastecimento'); // v8.4 S2
       return true;
     } finally { comprando = false; }
+  };
+  /* v8.8 R-v88-2 REDE DE SEGURANÇA DO VIP: caçando sem sair para comprar, avisa o que está acabando (1x/30 min por item e personagem; a linha vira ALERTA, que vai ao webhook, no máx.
+     1x/h na conta) e, com um essencial ZERADO por mais de 10 min caçando, sai e compra. A poção de cura só avisa (a falta dela nunca tirou da caçada). vipSup.<nome> = { visto, zero: { item: desde },
+     aviso: { item: t } }; mais de 5 min sem leitura (pausa, boss, outro personagem) recomeça a contagem. Nunca sai a menos de 10 min do boss nem na zona de silêncio dele. */
+  const menosDe10MinDoBoss = () => { if (!cfg.boss) return false; const { h, m } = brt(); return HORAS_BOSS.includes((h + 1) % 24) && m >= 50; };
+  const zerarContagemVip = nome => { const st = LS.get('vipSup.' + nome, null); if (st && Object.keys(st.zero || {}).length) LS.set('vipSup.' + nome, { ...st, zero: {} }); };
+  const cuidarSupVip = async (nome, sup) => {
+    if (!cfg.reabastecer || !nome || !sup || !Object.keys(sup).length) return false; // leitura que falhou nunca vale como 'zerado'
+    const agora = Date.now(), st = { zero: {}, aviso: {}, ...LS.get('vipSup.' + nome, {}) }, itens = acabandoVip(sup);
+    if (agora - (st.visto || 0) > 5 * 60e3) st.zero = {};
+    for (const k of Object.keys(st.zero)) if (!itens.some(x => x.k === k && x.qtd === 0)) delete st.zero[k];
+    const avisos = [];
+    for (const x of itens) { if (x.qtd === 0) st.zero[x.k] ??= agora; if (agora - (st.aviso[x.k] || 0) >= 30 * 60e3) { st.aviso[x.k] = agora; avisos.push(x); } }
+    st.visto = agora; LS.set('vipSup.' + nome, st);
+    for (const x of avisos) { const externo = agora - LS.get('t.vipSupExterno', 0) >= 36e5; if (externo) LS.set('t.vipSupExterno', agora);
+      log(`${externo ? 'ALERTA: ' : ''}VIP: ${x.nome} acabando em ${nome} (${x.qtd}); o reabastecimento do jogo não repôs. Confira Hunting bot > VIP auto restock`); }
+    const z = itens.filter(x => x.qtd === 0 && x.k !== 'healPotion' && agora - st.zero[x.k] > 10 * 60e3).sort((a, b) => st.zero[a.k] - st.zero[b.k])[0];
+    if (!z || menosDe10MinDoBoss() || quietoBoss()) return false;
+    if (!(await reabastecer(`VIP: ${z.nome} zerado`, { zerado: z }))) return false;
+    zerarContagemVip(nome); return true;
   };
 
   /* ===== ROTINAS (correio, diária, Prey) ===== */
@@ -1214,7 +1260,7 @@
       chars.filter(c => c.nome !== nome && !foraRotacao(c)).forEach(c => logSemEnergia(c.nome)); return; }
     if (!zerou && !outrosDisponiveis(nome).length) return; // v7.5: descansando: só troca se houver outro personagem livre
     LS.set('ultimaTroca', Date.now());
-    await reabastecer('antes de trocar de personagem');
+    await reabastecer('antes de trocar de personagem', { trocando: true }); // v8.8: também no VIP caçando
     if (Date.now() - LS.get('t.coleta', 0) > 60 * 60e3) await coletarWorkers(); // v5.9.2
     { const ld = emGrupo() && !souLider() ? liderAtual() : null; if (ld && !ehMeu(ld)) { LS.set('herdarGrupo', { lider: ld, usuario: !!grupoDoUsuario(), t: Date.now() }); log(`o próximo personagem tenta herdar o grupo de ${ld}`); } } // v5.9.21
     log(zerou ? `energia de ${nome} zerada: trocando de personagem` : `${nome} descansando (${energiaMin() ?? '?'} min de energia) e há outro personagem livre (${outrosDisponiveis(nome).map(c => c.nome).join(', ')}): trocando de personagem`);
@@ -3192,7 +3238,8 @@
         ultimoSup = Date.now();
         const sup = await lerSuprimentos(); registrarConsumo(sup);
         // essencial acabando no meio da caça -> sai e compra; o resto espera estar fora do grupo
-        if (precisaRepor(sup, true) && await reabastecer(motivoReab('item essencial acabando: '))) return;
+        if (vipFicaNaCacada()) { if (await cuidarSupVip(nome, sup)) return; } // v8.8 R-v88-1/2: VIP caçando não sai para comprar
+        else { zerarContagemVip(nome); if (precisaRepor(sup, true) && await reabastecer(motivoReab('item essencial acabando: '))) return; }
         if (!emGrupo() && !cacando() && precisaRepor(sup, false) && await reabastecer(motivoReab('fora do grupo: '))) return;
       }
       // só segura a troca enquanto o boss está para nascer ou vivo; depois que ele morre, troca na hora

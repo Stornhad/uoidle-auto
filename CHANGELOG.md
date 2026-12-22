@@ -4,6 +4,20 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.8 (22/12)
+
+Pedido: a conta VIP não precisa sair da caçada para comprar nem para coletar. O jogo tem o 'VIP auto restock' (Hunting bot), que repõe o que você marcou lá sem sair da caçada.
+Mudanças marcadas com `v8.8` no script.
+
+- **R-v88-1 VIP fica na caçada**: com VIP e caçando, `reabastecer` não roda (item essencial acabando, depois do boss). Fora da caçada e antes de trocar de personagem compra como antes.
+  Sem VIP nada muda. `__uoAuto.set({ vipNaoSaiParaReabastecer: false })` volta à v8.7.
+- **R-v88-2 rede de segurança**: reagente, munição da arma, bandagem ou poção de cura abaixo do piso: `VIP: <item> acabando em <nome> (<qtd>); o reabastecimento do jogo não repôs...`,
+  1x/30 min por item e personagem; no máx. 1x/h a linha sai como ALERTA (vai ao webhook). Reagente, munição ou bandagem em zero por mais de 10 min caçando: sai e compra
+  (`VIP: <item> zerado por 10 min; saio para comprar`), mesmo com `restockDoJogo: true`. A poção de cura só avisa. Nunca sai a menos de 10 min do boss.
+- **R-v88-3 auditoria**: nenhum caminho de coleta (workers, correio, diária, Prey) tira o VIP da caçada. Reparo, equipamento, boss, mortes e trocas de grupo não mudaram.
+
+API `window.__uoAuto`: mesmas chaves da v8.7 (tests/api-v88.json).
+
 ## v8.7 (22/12)
 
 Regra do jogo confirmada em 22/12: entrar nos 5 bosses de sala é livre e dá ouro e XP; o ticket de cada boss vai para a metade de cima em dano e cai no banco; só o Dark Father
