@@ -116,7 +116,7 @@ const PADRAO86=['Compassion','Spirituality','Honesty','Justice'];
     if(tx){d.body.insertAdjacentHTML('beforeend',vit(tx));d.querySelector('.v [data-boss-vitoria-ok]').addEventListener('click',()=>d.querySelector('.v').remove());}
     w.av(25e3);await u.tick();w.res=(LOG(w).match(/boss \d\d:00: entrou .*/)||[''])[0];w.av(181e3);await u._conferirTicket();w.al=(LOG(w).match(/ALERTA: entrou no boss.*/)||[''])[0];u.stop();return w;};
   { const w=await luta('Victory! Your place: #21 of 40 Your damage: 5,000');
-    t('2 resumo com lugar, dano e ticket esperado: não', w.res.includes('ticket ?, lugar #21/40, dano 5000, ticket esperado: não (metade de cima = lugar <= M/2)'));
+    t('2 resumo com lugar, dano e ticket esperado: talvez (21 de 40, dentro do top 50)', w.res.includes('ticket ?, lugar #21/40, dano 5000, ticket esperado: talvez (metade de cima'));
     t('4 resumo com a energia lida antes de entrar (não a de depois)', w.res.endsWith(', energia 120 min (barra)'));
     t('5 alerta com a regra, o lugar e a energia', w.al.includes('(regra do jogo: só a metade de cima em dano recebe; seu lugar: #21 de 40) | energia antes de entrar: 120 min (barra)')); }
   { const w=await luta('Victory! Your place: #20 of 40');t('2 lugar = M/2: ticket esperado sim; sem dano no texto', w.res.includes('lugar #20/40, ticket esperado: sim')); }
