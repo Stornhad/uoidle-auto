@@ -4,6 +4,24 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.5 (21/12)
+
+Achados de 21/12: Stornhad morreu no Terathan easy que o 'dificuldade ao vivo' subiu para pesadelo; 4 bosses perdidos por pausa manual, 1 por jogo travado no carregamento e
+1 entrada sem ticket. Mudanças marcadas com `v8.5` no script.
+
+- **R-v85-1 veto de dificuldade com a caçada em andamento**: o bloco 'DIFICULDADE AO VIVO' (v5.9.16) não clica mais em nada, nem para subir nem para descer; `cfg.difAoVivo` passa a `false`
+  e é ignorado (veto fixo). A dificuldade é escolhida só ao abrir a caçada; se a saída da caçada anterior falhar, a abertura também não clica. Registro:
+  'veto: não mudo a dificuldade com a caçada em andamento (era X)', 1 vez por sessão e personagem (no máx. 1/h entre recargas).
+- **R-v85-2 aviso de pausa antes do boss**: com o script pausado por você, de hh:50 em diante sai 1 ALERTA por boss (log e webhook) e o selo fica vermelho até hh:05 ou até retomar.
+  O script nunca retoma sozinho. Fora disso o selo pausado mostra 'pausado há Xh Ym'.
+- **R-v85-3 recarga rápida no boss**: de hh:58 a hh:05, mais de 45 s preso no carregamento recarrega já (90 s entre recargas, em vez de 5 min e 10 min). Conta como 'carregamento preso':
+  com 2 na última hora volta a valer só a lógica de janela escondida.
+- **R-v85-4 ticket que não subiu**: guarda o contador do horário antes de entrar e confere 90 s depois do correio resgatado (ou 3 min depois de 'boss terminou').
+  Não subiu = 'ALERTA: entrou no boss das HH:00 mas o ticket desse boss não subiu (painel: ...)', 1 vez por boss; subiu = 'ticket do boss das HH:00 recebido'
+  (também se subir só depois do alerta, quando o correio for resgatado). O Dark Father não é conferido (gasta tickets, não dá um). Nenhuma decisão de entrada mudou.
+
+API `window.__uoAuto`: mesmas chaves da v8.4 e novas de diagnóstico (`_vetoDif`, `_avisoPausa`, `_amostra`, `_recargaBoss`, `_conferirTicket`; lista em tests/api-v85.json).
+
 ## v8.4 (20/12)
 
 Correções da auditoria completa da v8.3 (relatórios em /home/claude/auditoria/parte1–parte4.md). Mudanças cirúrgicas marcadas com `/* v8.4: ... */` no script.

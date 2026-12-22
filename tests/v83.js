@@ -5,7 +5,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8'));
 const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'));
-const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8')); // v8.4: versões seguintes podem ADICIONAR chaves (em tests/api-v84.json)
+const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'))) /* v8.5 */; // v8.4: versões seguintes podem ADICIONAR chaves (em tests/api-v84.json)
 /* mesmo harness da tests/v82.js: hm = hora BRT simulada; corpo = HTML extra; chars = personagens; cfg = config salva; ls = chaves uoAuto.* gravadas antes */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">10h 0min</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
