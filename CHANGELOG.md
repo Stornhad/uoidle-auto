@@ -4,6 +4,28 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.7 (22/12)
+
+Regra do jogo confirmada em 22/12: entrar nos 5 bosses de sala é livre e dá ouro e XP; o ticket de cada boss vai para a metade de cima em dano e cai no banco; só o Dark Father
+pede tickets (5, gastos ao entrar). Os alertas 'ticket não subiu' eram ranking de dano, não falha de entrada. Mudanças marcadas com `v8.7` no script.
+
+- **R-v87-1 Valor**: a virtude Valor (+10% de dano no boss do Doom, 24 h) entra na lista mantida, por último, só em quem pode ir ao boss (`cfg.boss`, nível >= `nivelMinBoss`, na rotação).
+  Respeita `reservaOuro` e `virtudesOuroMax`; sem ouro não segura a caçada. Sem ela no painel: `virtude Valor não encontrada no painel`, 1 vez. Quem tem a lista padrão antiga salva
+  recebe 'Valor' uma vez; lista personalizada não muda.
+- **R-v87-2 lugar e dano**: 'Your place: #N of M' e 'Your damage: X' da tela de vitória ficam em `uoAuto.bossLugar.<nome>` (últimos 20) e entram na linha `boss HH:00: ...`
+  com `ticket esperado: sim/não`. Consulta: `__uoAuto.bossLugares()` ou `__uoAuto.bossLugares('Nome')`.
+- **R-v87-3 escolha por desempenho**: sem `personagemGauntlet`, vai ao boss quem tem a melhor média de lugar/total (últimos 6, mínimo 3), se for 15 pontos ou mais melhor que o de maior nível.
+  Sem dados = maior nível, como antes. `__uoAuto.set({ bossPorDesempenho: false })` desliga.
+- **R-v87-4 energia no boss (só registro)**: `boss HH:00: energia de X N min (barra|estimada), nível, tickets`, 1 vez por boss e personagem (às :55, com o Entrar desligado ou com o aviso do
+  jogo); a última leitura antes de entrar vai para o resumo e para o alerta de ticket. Nenhum limite mudou.
+- **R-v87-5 alerta de ticket**: traz a regra do jogo e o lugar (`seu lugar: #N de M` ou `lugar não lido`). Corrigido o texto que dizia que entrar no boss dá o ticket.
+- **R-v87-6 penalidade de nível**: `penalidade de nível no grupo de X: −N%`, 1x/h por grupo. Só registro: o XP esperado já desconta a penalidade desde a v5.9.26 (atributo do card).
+- **R-v87-7 personagem seu com tag**: '[SA] Elentari' vale como Elentari em `ehMeu` (teleporte, regras de morte, juntar personagens).
+- **R-v87-8 auditoria**: veto de dificuldade só registra (saiu o cálculo sem efeito; agora sai 1 linha por sessão em toda caçada própria do script); filtros do boss numa função só
+  (`elegivelBoss`); removidas as chaves sem uso `loot`, `armaDoPersonagem` e `difMaxDuoProprio`; cabeçalho e README atualizados.
+
+API `window.__uoAuto`: mesmas chaves da v8.6 e novas `bossLugares`, `_lerLugar`, `_ehMeu`, `_elegivelBoss`, `_candidatoTickets`, `_penTexto` (lista em tests/api-v87.json).
+
 ## v8.6 (22/12)
 
 Achados de 21-22/12: a Elentari (machado) comprou 3.472 flechas em 5 min com o consumo de outro personagem; pedidos ao grupo dela repetidos a cada 5 min; dois personagens
