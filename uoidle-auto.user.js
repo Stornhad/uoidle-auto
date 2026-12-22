@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UO Idle — Auto (Gauntlet + grupo público por nível)
 // @namespace    uoidle-auto
-// @version      8.8
-// @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por peso e troca de personagem quando a energia acaba.
+// @version      8.9
+// @description  Boss do Doom Gauntlet, grupo público por nível, reabastecimento por quantidade fixa e troca de personagem quando a energia acaba.
 // @match        https://uoidle.com/jogar*
 // @run-at       document-idle
 // @grant        none
@@ -33,13 +33,15 @@
            do boss; energia registrada em cada boss (só registro); alerta de ticket explica a regra do dano; '[TAG] Nome' vale como personagem seu.
      v8.8: na conta VIP o script não sai da caçada para comprar nem para coletar (o jogo repõe: Hunting bot > VIP auto restock); só avisa se algo estiver acabando e só sai para
            comprar se um item essencial ficar zerado por mais de 10 min (vipNaoSaiParaReabastecer: false volta ao comportamento anterior).
+     v8.9: reabastecimento por quantidade fixa: cada item tem meta (unidades depois de comprar) e gatilho (abaixo disto sai para comprar) em estoqueFixo; a compra segue
+           a ordem de prioridade e só pede o que cabe no peso livre, relido depois de cada item. Ex.: __uoAuto.set({ estoqueFixo: { arrow: { meta: 800, gatilho: 200 } } }).
      Índice de seções (banners "===== NOME =====" ao longo do arquivo, na ordem em que aparecem):
        CONFIGURAÇÃO · LEITURA DO JOGO (bestiário e XP esperado) · UTILITÁRIOS · LEITURA DO JOGO (janelas e menus) · REPARO / REABASTECIMENTO ·
        ROTINAS (correio, diária, Prey) · LEITURA DO JOGO (guilda) · TROCA DE PERSONAGEM · LEITURA DO JOGO (wiki) · MORTE E PROMPTS ·
        EQUIPAMENTO (leitura do corpo) · VIRTUDES · EQUIPAMENTO (vestir, conserto, verificação) · MORTE E PROMPTS (continuação) · BOSS · CAÇA ·
        TICK (dono da aba) · LEITURA DO JOGO (XP/h) · LEITURA DO JOGO (autochecagem) · BOSS (personagem do boss e aviso de ticket) ·
        TICK (janelas do script e entrada do usuário) · TICK · TICK (selo, vigia e amostra do diário) · AVISOS / WEBHOOK (diário em texto e aviso externo) · API window.__uoAuto */
-  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.8';
+  const VERSAO = (typeof GM_info !== 'undefined' && GM_info?.script?.version) || '8.9';
   const cmpVer = (a, b) => { const x = String(a || '0').split('.').map(n => parseInt(n, 10) || 0), y = String(b || '0').split('.').map(n => parseInt(n, 10) || 0);
     for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; } return 0; };
   const avisoDuplicada = m => { try { console.warn('[uoAuto] ' + m); const k = 'uoAuto.log', a = JSON.parse(localStorage.getItem(k) || '[]'), d = new Date();
@@ -68,7 +70,7 @@
     // níveis extras exigidos por dificuldade (grupos maiores, mais fortes/elites)
     penalidadeDif: { trivial: 0, facil: 0, medio: 3, desafiador: 8, dificil: 12, pesadelo: 18, inferno: 25 },
     reabastecer: true,      // compra insumos nos NPCs
-    folgaPeso: 0.15,        // deixa 15% do peso livre para loot
+    folgaPeso: 0.15,        // deixa 15% do peso máximo para loot (teto da compra)
     trocarPersonagem: true, // energia zerada -> troca para outro personagem da conta
     energiaMinimaVoltar: 60,// min de energia para voltar a caçar com um personagem que estava zerado
     amigos: ['Kxota', 'KillJoy', 'Death-Knight', 'Death Mago', 'Yuri KC', 'Elentari', 'MinamotonoTame', 'Stornhad', 'HahmedHasheed', 'MagoMerDin', 'Juggernaut', 'ZERO', 'ZeMarreta'], // prioridade (inclui seus personagens)
@@ -100,8 +102,12 @@
     nivelMinBoss: 25,       // v5.8.12: personagem abaixo deste nível não entra no boss (sem candidato = continua caçando)
     vipNaoSaiParaReabastecer: true, // v8.8 R-v88-1: conta VIP caçando não sai para comprar (o 'VIP auto restock' do jogo repõe); false = como na v8.7
     restockDoJogo: false,   // v5.8.8: true = poções e bandagem ficam com o reabastecimento VIP do jogo (só na conta VIP)
-    reagenteMinimo: 500,    // v5.8.19: estoque mínimo de cada reagente usado
-    reagPiso: 200,          // v7.3: mago: reagente de magia abaixo disto dispara a reposição mesmo sem consumo medido (cai com o peso livre; 0 desliga)
+    /* v8.9 R-v89-1 ESTOQUE FIXO por item, em unidades: meta = quanto ter depois de comprar; gatilho = abaixo disto sai para comprar. 'reagente' vale para cada reagente; 'reagenteMaisUsado', para os de consumo medido
+       >= 100/h (nenhum chega: os 4 maiores; conta VIP ou sem medição: Blood moss, Mandrake root, Nightshade e Black pearl). Greater Mana e Intelligence: todas as classes; Agility e Strength: menos mago. O set e a leitura
+       do que está salvo mesclam por item e por campo; valor inválido (não número, <= 0, gatilho >= meta) = padrão do item, com aviso no log. */
+    estoqueFixo: { reagente: { meta: 1500, gatilho: 100 }, reagenteMaisUsado: { meta: 2000, gatilho: 100 }, bandage: { meta: 150, gatilho: 40 }, arrow: { meta: 1000, gatilho: 250 }, bolt: { meta: 1000, gatilho: 250 },
+      healPotion: { meta: 15, gatilho: 4 }, curePotion: { meta: 15, gatilho: 4 }, refreshPotion: { meta: 15, gatilho: 4 }, manaPotion: { meta: 15, gatilho: 4 }, greaterManaPotion: { meta: 250, gatilho: 100 },
+      greaterIntelligencePotion: { meta: 60, gatilho: 15 }, greaterAgilityPotion: { meta: 60, gatilho: 15 }, greaterStrengthPotion: { meta: 60, gatilho: 15 } },
     virtudesPeriodoMin: 30, // v7.3: checagem periódica das virtudes (lê o painel; só compra a desligada)
     equipAposMorteMin: 8,   // v7.4: morte há menos de N min (ou fantasma): peça faltando ainda não é falta (o jogo devolve o equipamento sozinho)
     equipRecheckMin: 10,    // v7.4: falta real de equipamento: reconfere (e tenta vestir da mochila) a cada N min
@@ -117,9 +123,7 @@
     webhookTipo: 'discord', // v7.3: 'discord' | 'telegram' | 'generico'
     webhookChatId: '',      // v7.3: só Telegram
     lootDesligar: ['Hunt food', 'Leather'], // v7.1: desliga 'Take <item>' no painel da caçada (mago também 'Bandages'); [] desliga o recurso
-    reagenteGatilho: 50,    // v5.8.19: só vai à cidade por reagente abaixo disto (ou de 15 min de uso)
     xpMinimoHora: 15,       // v5.8.22: abaixo disto por 1 h na mesma caçada, troca (0 desliga)
-    horasEstoque: 4,        // v5.8.6: reabastecimento compra só até N horas de consumo medido de cada item
     juntarAmigos: true,     // v5.8: caçando sozinho (ou com estranhos), vai para o grupo público de amigo/guilda que caiba no nível
     abaixoMax: 8,           // caçada recomendada mais de N níveis abaixo do seu = fácil demais (missão e grupos de estranhos são ignorados)
     intervaloTroca: 3,
@@ -152,6 +156,19 @@
   const lerCfgSalva = () => { const t = localStorage.getItem(KEY); try { const o = JSON.parse(t || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
     catch (e) { cfgCorrompida = String(e?.message || e).slice(0, 120); try { localStorage.setItem(KEY + '.corrompida', String(t).slice(0, 20000)); } catch {} try { console.warn('[uoAuto] configuração corrompida: usando os padrões'); } catch {} return {}; } };
   let cfg = { ...DEFAULTS, ...lerCfgSalva() };
+  /* v8.9 R-v89-1: devolve um mapa novo com base + novo, por item e por campo, só com valores válidos; o que foi recusado vai para avisos */
+  const mesclarEstoque = (base, novo, avisos) => { const pad = DEFAULTS.estoqueFixo, obj = x => !!x && typeof x === 'object' && !Array.isArray(x), out = {};
+    if (!obj(novo)) { avisos.push('estoqueFixo inválido: uso os padrões'); base = pad; novo = {}; }
+    const n = v => typeof v === 'number' && Number.isFinite(v) && v > 0;
+    for (const k of Object.keys(pad)) { const v = novo[k], e = { ...pad[k], ...base[k], ...(obj(v) ? v : {}) };
+      const ok = (v === undefined || obj(v)) && n(e.meta) && n(e.gatilho) && e.gatilho < e.meta;
+      if (!ok) avisos.push(`estoqueFixo.${k} inválido (${JSON.stringify(v)}): uso o padrão (meta ${pad[k].meta}, gatilho ${pad[k].gatilho})`);
+      out[k] = ok ? { meta: e.meta, gatilho: e.gatilho } : { ...pad[k] }; }
+    for (const k of Object.keys(novo)) if (!Object.prototype.hasOwnProperty.call(pad, k)) avisos.push(`estoqueFixo.${k}: item desconhecido, ignorado (itens: ${Object.keys(pad).join(', ')})`);
+    return out; };
+  const avisosEstoque = []; // valores inválidos já salvos: registrados quando o log existir
+  cfg.estoqueFixo = mesclarEstoque(DEFAULTS.estoqueFixo, cfg.estoqueFixo, avisosEstoque);
+  if (avisosEstoque.length) salvarCfg(); // grava já corrigido: o aviso sai 1 vez
   cfg.difAoVivo = false; // v8.5: veto fixo (um 'true' salvo por versão antiga não vale)
   if (!Array.isArray(cfg.amigos)) cfg.amigos = DEFAULTS.amigos;
   cfg.amigos = [...new Set([...cfg.amigos, ...DEFAULTS.amigos, 'MagoMerDin'])];
@@ -653,7 +670,7 @@
   const nomePersonagem = () => { const n = (q('.chrome-portrait-wrap')?.parentElement?.innerText.split('\n')[1] || '').trim(); if (!n || nomeValido(n)) return n; logNomeInvalido(n); return ''; };
   /* v8.6 R-v86-1: chaves já gravadas com nome inválido. Só famílias de chave por personagem (ou texto de carregamento em qualquer chave); um nome desconhecido com espaço, hífen, ' ou _
      (existem no jogo: 'Yuri KC', 'Death-Knight') NÃO é apagado. */
-  const RE_CHAVE_CHAR = /^uoAuto\.(alertaEquip|amigosOnline|arma|bossLugar|bossVitoria|consertando|consumo|disjSolo|energiaBoss|equip|equipBom|equipEspera|faltaEp|faltaEquip|famFraca|fbUlt|guilda|mortes\.(?:hist|sig|lido)|parado|paradoProprio|pausa|pausaSair|perdas|pesado|pisoGat|portao|prog|proprioAberto|resumoBoss|semEquip|semGrupoEspera|semGrupoProtecao|semProprio|semProprioFam|semSoloProx|sessoesMob|snapEquip|ticketBoss|vestiuOk|vetoFam|vetoSpawn|vipSup|virtMorte\.[^.]+|virtPend|virtTodas)\.(.*)$/;
+  const RE_CHAVE_CHAR = /^uoAuto\.(alertaEquip|amigosOnline|arma|bossLugar|bossVitoria|compraInt|consertando|consumo|disjSolo|energiaBoss|equip|equipBom|equipEspera|faltaEp|faltaEquip|famFraca|fbUlt|guilda|mortes\.(?:hist|sig|lido)|parado|paradoProprio|pausa|pausaSair|perdas|pesado|pesoUn|pisoGat|portao|prog|proprioAberto|resumoBoss|semEquip|semGrupoEspera|semGrupoProtecao|semProprio|semProprioFam|semSoloProx|sessoesMob|snapEquip|ticketBoss|vestiuOk|vetoFam|vetoSpawn|vipSup|virtMorte\.[^.]+|virtPend|virtTodas)\.(.*)$/;
   const limparNomesInvalidos = () => { const fora = [];
     for (const k of Object.keys(localStorage)) { if (!k.startsWith('uoAuto.')) continue; const m = RE_CHAVE_CHAR.exec(k), n = m ? m[2] : k.slice(k.lastIndexOf('.') + 1);
       if (n && !RE_CARREGANDO_NOME.test(n) && nomeConhecido(n)) continue;
@@ -687,21 +704,42 @@
     bandage: ['reagents', 'bandage', 0.1, false],
     healPotion: ['alchemist', 'heal', 1, false], curePotion: ['alchemist', 'cure', 1, false], refreshPotion: ['alchemist', 'refresh', 1, false],
     manaPotion: ['alchemist', 'mana', 1, false],
+    greaterManaPotion: ['alchemist', 'greatermana', 1, false], greaterIntelligencePotion: ['alchemist', 'greaterintelligence', 1, false], // v8.9: ids conferidos no código do jogo
+    greaterAgilityPotion: ['alchemist', 'greateragility', 1, false], greaterStrengthPotion: ['alchemist', 'greaterstrength', 1, false],
   };
   const REAG = ['blackPearl', 'bloodMoss', 'garlic', 'ginseng', 'mandrakeRoot', 'nightshade', 'spidersSilk', 'sulfurousAsh', 'batWing', 'graveDust', 'daemonBlood', 'noxCrystal', 'pigIron'];
   const ehReag = k => REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|sulfurous/i.test(k);
-  /* v7.3 PISO DE REAGENTE (mago): independe da taxa medida. Cada reagente de magia abaixo de cfg.reagPiso (200) dispara a reposição; o piso cai na proporção do peso livre
-     (8 reagentes × piso × 0,1 de peso) e é zero com a mochila pesada (v7.1). Chaves do painel de suprimentos (data-suprimento) e nomes como o jogo escreve. */
+  /* v8.9 R-v89-1: estoque fixo do item (os reagentes dividem 'reagente' e 'reagenteMaisUsado') */
+  const ehReagente = k => ehReag(k) || (k !== 'bandage' && lojaDe(k)?.[0] === 'reagents');
+  const estoqueDe = k => { const i = !ehReagente(k) ? k : reagMaisUsados().has(idReag(k)) ? 'reagenteMaisUsado' : 'reagente'; return cfg.estoqueFixo?.[i] || DEFAULTS.estoqueFixo[i]; };
+  const idReag = k => normReag(String(k).replace(/Root$/i, '')); // 'mandrakeRoot' = 'mandrake', 'spidersSilk' = 'spiderSilk'
+  /* v8.9: a taxa de consumo subestima em conta VIP com restock do jogo (ele repõe durante a caça e esconde a queda: 12 poções de mana/h medidas, ~127 reais): com VIP vale a ordem fixa */
+  const reagMaisUsados = () => { const tx = temVip() ? {} : taxas(), l = Object.keys(tx).filter(k => tx[k] > 0 && ehReagente(k)).sort((a, b) => tx[b] - tx[a]), muito = l.filter(k => tx[k] >= 100);
+    return new Set((muito.length ? muito : l.length ? l.slice(0, 4) : ['bloodMoss', 'mandrakeRoot', 'nightshade', 'blackPearl']).map(idReag)); };
+  /* v8.9 QUANTIDADE DE UM ITEM. O painel do jogo omite o que está em zero (bandagem e poções): ausente = 0. As poções Greater dividem a linha com as mais fracas (manaPotion, agilityPotion,
+     strengthPotion) e a de inteligência não aparece nele: com a mochila aberta conta pelo nome do item; senão vale a linha do painel. Inteligência sem leitura = 0, menos o que este
+     personagem comprou há pouco (12/h de uso no máximo): sem isso compraria 60 a cada ida. */
+  const GREATER = { greaterManaPotion: ['manaPotion', /mana/i], greaterAgilityPotion: ['agilityPotion', /agili/i], greaterStrengthPotion: ['strengthPotion', /strength|for[çc]a/i], greaterIntelligencePotion: [null, /intell?ig/i] };
+  const contarNaMochila = re => qa('.inventory-gump .container-slot-filled').reduce((a, e) => { const n = e.querySelector('[aria-label]')?.getAttribute('aria-label') || '';
+    return /greater|maior/i.test(n) && /potion|po[çc][ãa]o/i.test(n) && re.test(n) ? a + (parseInt((e.querySelector('.container-item-amount')?.textContent || '').replace(/\D/g, ''), 10) || 1) : a; }, 0);
+  const qtdSup = (sup, k) => { const g = GREATER[k]; if (!g) return sup?.[k]?.qtd ?? 0;
+    const m = contarNaMochila(g[1]); if (m) return m; if (g[0]) return sup?.[g[0]]?.qtd ?? 0;
+    const c = LS.get('compraInt.' + nomePersonagem(), null); return c ? Math.max(0, Math.round(c.n - 12 * (Date.now() - c.t) / 36e5)) : 0; };
+  /* v8.9 R-v89-3: abaixo disto o item puxa para a loja; nos 20 min depois de reabastecer vale a metade (evita ida e volta) */
+  const compraRecente = () => Date.now() - LS.get('t.reab', 0) < 20 * 60e3;
+  const limiteBaixo = k => estoqueDe(k).gatilho / (compraRecente() ? 2 : 1);
+  /* v7.3 PISO DE REAGENTE (mago): independe da taxa medida. v8.9: cada reagente de magia abaixo do gatilho fixo (estoqueFixo.reagente) dispara a reposição, seja qual for o peso livre;
+     zero com a mochila pesada (v7.1). Chaves do painel de suprimentos (data-suprimento) e nomes como o jogo escreve. */
   const REAG_MAGO = [['blackPearl', 'Black pearl'], ['mandrakeRoot', 'Mandrake root'], ['sulfurousAsh', 'Sulfurous ash'], ['bloodMoss', 'Blood moss'], ['nightshade', 'Nightshade'], ['spidersSilk', "Spider's silk"], ['garlic', 'Garlic'], ['ginseng', 'Ginseng']];
   const normReag = x => String(x || '').toLowerCase().replace(/[^a-z]/g, '').replace(/s/g, '');
   const chaveReag = (sup, k, nomeJ) => { if (!sup) return null; if (sup[k]) return k; const nk = normReag(k), nn = normReag(nomeJ); return Object.keys(sup).find(x => { const n = normReag(x); return n === nk || n === nn || n === normReag(k.replace(/Root$/, '')); }) || null; };
   const magoConfirmado = () => /mage|mago/i.test(classeAtual() || (LS.get('chars', []).find(c => c.nome === nomePersonagem()) || {}).classe || ''); // classe desconhecida não conta como mago aqui
-  const pisoReag = () => { if (!magoConfirmado()) return 0; const base = +(cfg.reagPiso ?? 200); if (!(base > 0) || pesadoAtivo(nomePersonagem())) return 0;
-    const pz = peso(); if (!pz || !(pz.max > 0)) return base; const livre = pz.max * (1 - (cfg.folgaPeso ?? 0.15)) - pz.atual;
-    return Math.max(0, Math.floor(base * Math.min(1, livre / (REAG_MAGO.length * base * 0.1)))); };
-  const reagAbaixoPiso = sup => { if (!sup) return []; const piso = pisoReag(); if (piso < 10) return [];
-    return REAG_MAGO.filter(([k]) => !jogoCuida(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5))
-      .map(([k, nome]) => { const ch = chaveReag(sup, k, nome); return { k: ch || k, nome, qtd: ch ? (sup[ch]?.qtd ?? 0) : 0, piso }; }).filter(x => x.qtd < piso); };
+  const reagDeMagia = k => REAG_MAGO.some(([r, nome]) => chaveReag({ [k]: 1 }, r, nome));
+  const pisoReag = () => !magoConfirmado() || pesadoAtivo(nomePersonagem()) ? 0 : cfg.estoqueFixo.reagente.gatilho / (compraRecente() ? 2 : 1);
+  const reagAbaixoPiso = sup => { if (!sup) return []; if (!pisoReag()) return [];
+    return REAG_MAGO.filter(([k]) => !jogoCuida(k) && !falhouNaLoja(k))
+      .map(([k, nome]) => { const ch = chaveReag(sup, k, nome); return { k: ch || k, nome, qtd: ch ? (sup[ch]?.qtd ?? 0) : 0, piso: limiteBaixo(k) }; }).filter(x => x.qtd < x.piso); };
+  const falhouNaLoja = k => [lojaDe(k)?.[1], lojaDe(k)?.[1] + '.' + nomePersonagem()].some(x => LS.get('falhaItem.' + x, 0) > Date.now() - 6 * 36e5); // a loja não tinha o item, ou ele está bloqueado para este personagem: 6 h sem tentar
   const lojaDe = k => LOJA[k] || (REAG.includes(k) || /silk|pearl|moss|garlic|ginseng|mandrake|nightshade|ash|wing|dust|blood|crystal|iron/i.test(k)
     ? ['reagents', k.toLowerCase().replace(/root$/, ''), 0.1, true] : null);
 
@@ -748,7 +786,7 @@
     if (!h.ult || agora - h.ult.t > 3 * 60e3 || !cacando()) h.ult = { t: agora, q: Object.fromEntries(Object.entries(sup).map(([k, v]) => [k, v.qtd])) };
     LS.set('consumo.' + nome, h);
   };
-  const taxas = () => Object.fromEntries(Object.entries(LS.get('consumo.' + nomePersonagem(), { taxa: {} }).taxa || {}).map(([k, t]) => [k, Math.min(t, tetoConsumo(k))])); // v8.6 R-v86-3: compra e gatilho nunca usam taxa acima do teto
+  const taxas = () => Object.fromEntries(Object.entries(LS.get('consumo.' + nomePersonagem(), { taxa: {} }).taxa || {}).map(([k, t]) => [k, Math.min(t, tetoConsumo(k))])); // v8.6 R-v86-3: limitada ao teto. v8.9: só diz se o item é usado; não define quantidade nem gatilho
   const peso = () => { const p = qa('[role=progressbar]').find(e => /Weight|Peso/i.test(e.getAttribute('aria-label') || '')); if (p) return { atual: +p.getAttribute('aria-valuenow'), max: +p.getAttribute('aria-valuemax') };
     const m = (document.querySelector('.inventory-gump')?.textContent || '').match(/(?:Backpack|Mochila)\s*\|?\s*(\d+)\s*\/\s*(\d+)/i); return m ? { atual: +m[1], max: +m[2] } : null; }; // v5.9.15: a barra de peso saiu do topo (jogo 04/12); lê da mochila
   /* v7.1 TRAVA DE MOCHILA PESADA (12/12: Stornhad ficou ~1 h com 384/380 e 'Mochila cheia ou pesada demais' na janela de caça, abrindo e largando a mesma caçada própria).
@@ -827,68 +865,88 @@
     return feitos;
   };
 
-  // Monta a lista de compras: divide o peso livre entre os itens usados, na proporção do consumo
-  /* v5.9.18: a munição da arma na mão tem consumo mínimo mesmo sem medição (o Hasheed trocou arco por besta e ficou sem bolts: o consumo só existia para arrows) */
+  /* v5.9.18: a munição da arma na mão conta como usada mesmo sem medição (o Hasheed trocou arco por besta e ficou sem bolts: o consumo só existia para arrows) */
   const municaoDaArma = () => { const a = LS.get('arma.' + nomePersonagem(), ''); if (/crossbow|besta/i.test(a)) return 'bolt'; if (/bow|arco/i.test(a)) return 'arrow'; return null; };
-  const taxasArma = () => { const tx = { ...taxas() }; const m = municaoDaArma(); if (m) { const o = m === 'bolt' ? 'arrow' : 'bolt'; tx[m] = Math.max(tx[m] || 0, tx[o] || 0, 100); } return tx; };
-  const listaDeCompras = (sup) => {
-    if (pesadoAtivo(nomePersonagem())) return []; // v7.1: mochila pesada: nada de compras até o usuário liberar peso
-    const l = listaDeCompras0(sup), tx = taxas(), pz = peso();
-    // bandagem no fim: compra garantida (mesmo com a mochila pesada ou sem consumo medido) — é o que mantém vivo
-    if (!jogoCuida('bandage') && usaBandagem() && (sup?.bandage?.qtd ?? 99) <= 5 && !l.some(x => x.k === 'bandage') && pz && pz.max - pz.atual > 5) {
-      const qtd = Math.min(Math.max(100, Math.round((tx.bandage || 0) * Math.min(3, cfg.horasEstoque ?? 4))), Math.floor((pz.max - pz.atual - 2) / 0.1));
-      if (qtd >= 10) l.push({ k: 'bandage', npc: 'reagents', id: 'bandage', qtd, essencial: true, atual: sup.bandage.qtd });
+  /* v8.9: itens que este personagem usa (chaves do painel), na ordem de prioridade da compra: reagentes (só mago: os 8 de magia e outro com consumo medido; os mais usados primeiro),
+     munição da arma na mão, bandagem (menos mago), Greater Mana e Intelligence (todas as classes), Greater Agility e Strength (menos mago) e poções com consumo medido. Fora: o que o restock do jogo cuida e o que a loja negou há menos de 6 h. */
+  const itensUsados = sup => {
+    const tx = taxas(), ks = [];
+    if (magoConfirmado()) { const mais = reagMaisUsados(), rs = [...REAG_MAGO.map(([k, nome]) => chaveReag(sup, k, nome) || k), ...Object.keys(tx).filter(k => tx[k] > 0 && ehReagente(k) && !reagDeMagia(k))];
+      const ordem = [...mais]; ks.push(...rs.filter(k => mais.has(idReag(k))).sort((a, b) => ordem.indexOf(idReag(a)) - ordem.indexOf(idReag(b))), ...rs.filter(k => !mais.has(idReag(k)))); }
+    ks.push(...['arrow', 'bolt'].filter(k => !municaoInutil(k)));
+    if (usaBandagem()) ks.push('bandage');
+    ks.push('greaterManaPotion', 'greaterIntelligencePotion', ...(usaBandagem() ? ['greaterAgilityPotion', 'greaterStrengthPotion'] : []), ...Object.keys(tx).filter(k => tx[k] > 1 && /potion/i.test(k)));
+    return new Set(ks.filter(k => lojaDe(k) && estoqueDe(k) && !jogoCuida(k) && !falhouNaLoja(k)));
+  };
+  const pesoLegivel = () => { const pz = peso(); return pz && pz.max > 0 && Number.isFinite(pz.atual) ? pz : null; };
+  /* v8.9 R-v89-2 COMPRA POR META FIXA: qtd = meta - estoque, em unidades, só a partir de 10; o consumo medido não muda a quantidade. Peso: na ordem de prioridade, cada item leva o que
+     cabe no peso livre (máximo - folga - atual); o que não couber é pulado, com log. Cada essencial guarda antes um mínimo (2x o gatilho) para os essenciais seguintes: sem isso os 2 primeiros
+     reagentes enchiam a mochila e o mago ficava sem os outros 6. pesoExtra = peso comprado que a tela ainda não mostrou; feitos = itens já tentados nesta ida. */
+  const listaDeCompras = (sup, pesoExtra = 0, feitos = new Set()) => {
+    const nome = nomePersonagem(), pz = pesoLegivel(); if (!pz || pesadoAtivo(nome)) return []; // sem peso legível ou com a mochila pesada (v7.1): nada de compras
+    const itens = [...itensUsados(sup)].filter(k => !feitos.has(k)).map(k => { const [npc, id, pesoUn, ess] = lojaDe(k), { meta, gatilho } = estoqueDe(k), atual = qtdSup(sup, k), quer = meta - atual, essencial = ess || k === 'bandage';
+      return { k, npc, id, pesoUn, essencial, atual, quer, gatilho, min: essencial ? Math.max(0, Math.min(quer, 2 * gatilho - atual)) * pesoUn : 0 }; }).filter(x => x.quer >= 10);
+    let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual - pesoExtra, guardado = itens.reduce((a, x) => a + x.min, 0);
+    const f = guardado > livre ? Math.max(0, livre) / guardado : 1; guardado *= f;
+    const l = [];
+    for (const { k, npc, id, pesoUn, essencial, atual, quer, gatilho, min } of itens) {
+      guardado -= min * f; const cabe = Math.max(0, livre - guardado); let qtd = Math.min(quer, Math.floor(cabe / pesoUn + 1e-6));
+      // bandagem garantida (é o que mantém vivo): abaixo do gatilho usa também a folga do loot, sem chegar à marca de mochila pesada (95%)
+      if (k === 'bandage' && qtd < 10 && atual < gatilho) qtd = Math.min(quer, Math.floor((pz.max * 0.94 - pz.atual - pesoExtra) / pesoUn + 1e-6));
+      if (qtd < quer && Date.now() - LS.get(`t.logPeso.${k}.${nome}`, 0) > 30 * 60e3) { LS.set(`t.logPeso.${k}.${nome}`, Date.now());
+        const falta = Math.ceil((quer - Math.max(0, qtd)) * pesoUn - 1e-6); log(`reabastecer: ${k} ${qtd < 10 ? 'não coube' : `coube em parte (${qtd} de ${quer})`}: faltam ${falta} de peso`); }
+      if (qtd < 10) continue;
+      l.push({ k, npc, id, pesoUn, qtd, essencial, atual }); livre -= qtd * pesoUn;
     }
     return l;
   };
-  const listaDeCompras0 = (sup) => {
-    const tx = taxasArma(), pz = peso(); if (!pz) return [];
-    let livre = pz.max * (1 - cfg.folgaPeso) - pz.atual; if (livre <= 1) return [];
-    /* v5.8.19: reagentes usados têm estoque mínimo (reagenteMinimo, 500), além das N horas de consumo. A mochila não é mais repartida pelo consumo (o item pouco usado recebia uma fatia mínima: 70 black pearl); só se o total não couber no peso livre é que tudo é reduzido na mesma proporção. */
-    const usados = Object.entries(tx).filter(([k, t]) => (t > 1 || (ehReag(k) && t > 0)) && lojaDe(k) && !jogoCuida(k) && !municaoInutil(k) && !(LS.get('falhaItem.' + lojaDe(k)[1], 0) > Date.now() - 6 * 36e5)
-      && !(/^bandages?$/i.test(k) && !usaBandagem())); // v8.4 S1: mago não compra bandagem nem pela lista de compras (o consumo medido antigo de bandagem ainda valia por 48 h)
-    const l = usados.map(([k, t]) => { const [npc, id, pesoUn, essencial] = lojaDe(k); const atual = sup[k]?.qtd ?? 0;
-      let alvo = Math.max(30, Math.ceil(t * (cfg.horasEstoque ?? 4))); if (ehReag(k)) alvo = Math.max(alvo, cfg.reagenteMinimo ?? 500);
-      return { k, npc, id, pesoUn, qtd: alvo - atual, essencial, atual }; }).filter(x => x.qtd > 0);
-    for (const x of reagAbaixoPiso(sup)) { if (l.some(y => y.k === x.k) || usados.some(([k]) => k === x.k)) continue; const [npc, id, pesoUn, essencial] = lojaDe(x.k); l.push({ k: x.k, npc, id, pesoUn, qtd: x.piso - x.qtd, essencial, atual: x.qtd, piso: true }); } // v7.3: piso de reagente do mago (sem taxa medida)
-    const pesoTotal = l.reduce((a, x) => a + x.qtd * x.pesoUn, 0);
-    if (pesoTotal > livre) { const f = livre / pesoTotal; l.forEach(x => { x.qtd = Math.floor(x.qtd * f); }); if (Date.now() - LS.get('t.logPeso', 0) > 30 * 60e3) { LS.set('t.logPeso', Date.now()); log(`reabastecer: compra reduzida a ${Math.round(f * 100)}% pelo peso (livre ${Math.round(livre)} de ${pz.max})`); } }
-    return l.filter(x => x.qtd >= 10);
-  };
+  /* v8.9 R-v89-2: espera a tela mostrar o peso novo (até ~5 s) e registra 1x por item e personagem o peso medido por unidade. Devolve o peso comprado que a tela ainda não mostrou. */
+  const conferirPeso = async (it, n, antes, pendente) => {
+    for (let i = 0; i < 10; i++) { const pz = pesoLegivel(); if (!pz) break;
+      if (pz.atual > antes.atual) { const nome = nomePersonagem(), m = LS.get('pesoUn.' + nome, {});
+        if (!pendente && n > 0 && m[it.k] == null) { m[it.k] = +((pz.atual - antes.atual) / n).toFixed(3); LS.set('pesoUn.' + nome, m); log(`peso por unidade medido: ${it.k} ${m[it.k]}`); }
+        return 0; }
+      await sleep(500); }
+    return pendente + n * it.pesoUn; };
   // bandagem acabando de vez também tira da caça (é a cura de ranger/guerreiro)
   /* v8.4 S1 (parte1 C1): regex sem diferenciar maiúsculas ('Mago', 'mage', 'Mage/…' composta); classe desconhecida = sem bandagem (classeEfetiva já cai em 'mage' quando não lê) */
   const usaBandagem = () => { const c = String(classeEfetiva() || '').trim(); return !!c && !/mage|mago/i.test(c); };
-  /* v6.8: guarda qual item puxou o personagem para a loja (item, quantidade, consumo/h) e só obedece ao aviso 'pouco' do jogo se o estoque durar menos de 1 h (a Minamoto saiu com ~1.100 a 1.500 flechas, ~1,5 a 2 h de uso) */
+  /* v6.8: guarda qual item puxou o personagem para a loja (item, quantidade, limite) */
   let ultGatilho = '';
-  /* v8.8: regra por item e munição da arma, separadas de precisaRepor sem mudança (acabandoVip usa o mesmo cálculo) */
-  const itemBaixo = (k, v, tx, soEssencial) => { const l = lojaDe(k); const t = tx[k] || 0; if (jogoCuida(k) || municaoInutil(k)) return false; if (l && LS.get('falhaItem.' + l[1], 0) > Date.now() - 6 * 36e5) return false; if (!l || (t <= 1 && !(k === 'bandage' && v.qtd <= 5))) return false; if (soEssencial && !l[3] && !(k === 'bandage' && v.qtd <= Math.max(5, t * 0.25))) return false; /* v5.8.16: até 20 min depois de reabastecer, só volta à loja se o item estiver a menos de 10 min de acabar (antes o aviso 'pouco' do jogo ou uma compra limitada pelo peso puxavam o personagem de volta em 2 min, no meio da luta do grupo) */
-      if (ehReag(k) && t > 0) return v.qtd < Math.max(cfg.reagenteGatilho ?? 50, Math.ceil(t * 0.25)); // v5.8.19: reagente só puxa para a cidade abaixo de 50 (ou de 15 min de uso); ignora o aviso 'pouco' do jogo
-      if (Date.now() - LS.get('t.reab', 0) < 20 * 60e3) return v.qtd < Math.max(3, t * (10 / 60));
-      return (v.pouco && v.qtd < Math.max(30, t)) || v.qtd < t * 0.5; };
-  const municaoBaixa = sup => { const m = municaoDaArma(); return m && sup && !jogoCuida(m) && !(LS.get('falhaItem.' + m, 0) > Date.now() - 6 * 36e5) && (sup[m]?.qtd ?? 0) < 30 ? m : null; };
+  /* v8.9 R-v89-3 GATILHO POR UNIDADES: item usado com menos que o gatilho fixo. O aviso 'pouco' do jogo só vale com menos da metade da meta (nunca para reagente, v5.8.19, nem nos
+     20 min depois de comprar). Os 8 reagentes de magia ficam com reagAbaixoPiso (trava de 30 min, pisoGat). Devolve o motivo, ou '' se não está baixo. acabandoVip usa o mesmo cálculo. */
+  const itemBaixo = (k, sup, soEssencial) => { const v = { qtd: qtdSup(sup, k), pouco: !!sup[k]?.pouco };
+    if (reagDeMagia(k) || (soEssencial && !lojaDe(k)[3] && k !== 'bandage')) return '';
+    const lim = limiteBaixo(k), { meta } = estoqueDe(k); if (v.qtd < lim) return `${k} ${v.qtd} < ${lim}`;
+    return v.pouco && !ehReagente(k) && !compraRecente() && v.qtd < meta / 2 ? `${k} ${v.qtd} (aviso do jogo, menos da metade de ${meta})` : ''; };
+  /* v5.9.18: sem munição da arma na mão, volta para comprar mesmo logo depois de reabastecer */
+  const municaoMin = m => Math.min(30, estoqueDe(m).gatilho);
+  const municaoBaixa = sup => { const m = municaoDaArma(); return m && sup && !jogoCuida(m) && !falhouNaLoja(m) && (sup[m]?.qtd ?? 0) < municaoMin(m) ? m : null; };
   const precisaRepor = (sup, soEssencial) => {
-    if (sup && !usaBandagem()) { sup = { ...sup }; delete sup.bandage; } // v5.9.24: mago não usa bandagem (Stornhad saiu da caçada e comprou 91)
-    const tx = taxasArma();
     { const ab = reagAbaixoPiso(sup), pg = LS.get('pisoGat.' + nomePersonagem(), {}), agora = Date.now(); // v7.3: piso de reagente do mago; o mesmo item não puxa de novo por 30 min (compra que falhou não vira loop)
-      const novos = Date.now() - LS.get('t.reab', 0) < 20 * 60e3 ? [] : ab.filter(x => !(pg[x.k] > agora - 30 * 60e3));
+      const novos = ab.filter(x => !(pg[x.k] > agora - 30 * 60e3));
       if (novos.length) { ultGatilho = `piso de reagente: ${novos.map(x => `${x.nome} ${x.qtd} < ${x.piso}`).join(', ')}`; for (const x of novos) pg[x.k] = agora; LS.set('pisoGat.' + nomePersonagem(), pg); return true; } }
-    { const m = municaoBaixa(sup); if (m) { ultGatilho = `${m} ${sup[m]?.qtd ?? 0} (menos de 30, munição da arma)`; return true; } } // v5.9.18: sem munição da arma na mão = volta para comprar
-    return Object.entries(sup || {}).some(([k, v]) => { const r = itemBaixo(k, v, tx, soEssencial); if (r) ultGatilho = `${k} ${v.qtd} (consumo ${Math.round(tx[k] || 0)}/h${v.pouco ? ', aviso do jogo' : ''})`; return r; });
+    { const m = municaoBaixa(sup); if (m) { ultGatilho = `${m} ${sup[m]?.qtd ?? 0} (menos de ${municaoMin(m)}, munição da arma)`; return true; } } // v5.9.18: sem munição da arma na mão = volta para comprar
+    if (!sup || !Object.keys(sup).length) return false; // painel não lido: nada vale como zero
+    const pg = LS.get('pisoGat.' + nomePersonagem(), {}), agora = Date.now();
+    return [...itensUsados(sup)].some(k => { const r = itemBaixo(k, sup, soEssencial); if (!r) return false;
+      if (/potion/i.test(k)) { if (pg[k] > agora - 30 * 60e3) return false; pg[k] = agora; LS.set('pisoGat.' + nomePersonagem(), pg); } // v8.9: poção também não puxa de novo por 30 min (sem ouro ou guardando o das virtudes, a ida se repetiria a cada ciclo)
+      ultGatilho = r; return true; });
   };
 
   /* v8.8 R-v88-2: itens essenciais do VIP zerados ou abaixo do piso, com o cálculo de precisaRepor(sup, true) mas sem as marcas dele (pisoGat, ultGatilho). A poção de cura não é
      'essencial' na loja: entra aqui com a regra dos outros itens (precisa ter consumo medido). Devolve [{ k, nome, qtd }]. */
   const NOME_SUP = { bandage: 'bandagem', arrow: 'flecha', bolt: 'bolt', healPotion: 'poção de cura', ...Object.fromEntries(REAG_MAGO) };
   const acabandoVip = sup0 => semRestockDoJogo(() => {
-    const sup = { ...(sup0 || {}) }, out = new Map(), tx = taxasArma(); if (!usaBandagem()) delete sup.bandage;
+    const sup = sup0 || {}, out = new Map();
     const por = (k, qtd, nome) => { if (!out.has(k)) out.set(k, { k, nome: nome || NOME_SUP[k] || k, qtd }); };
-    const recente = Date.now() - LS.get('t.reab', 0) < 20 * 60e3; // comprou há pouco: como em precisaRepor, o piso de reagente espera (zerado conta sempre)
-    for (const x of reagAbaixoPiso(sup)) if (x.qtd === 0 || !recente) por(x.k, x.qtd, x.nome);
+    for (const x of reagAbaixoPiso(sup)) por(x.k, x.qtd, x.nome);
     const m = municaoBaixa(sup); if (m) por(m, sup[m]?.qtd ?? 0);
-    for (const [k, v] of Object.entries(sup)) if (itemBaixo(k, v, tx, true) || (k === 'healPotion' && itemBaixo(k, v, tx, false))) por(k, v.qtd);
+    if (Object.keys(sup).length) for (const k of itensUsados(sup)) if (itemBaixo(k, sup, k !== 'healPotion')) por(k, qtdSup(sup, k));
     return [...out.values()]; });
 
-  const motivoReab = pre => /^piso de reagente/.test(ultGatilho) ? ultGatilho : pre + ultGatilho; // v7.3: 'reabastecendo (piso de reagente: Black pearl 0 < 200)'
+  const motivoReab = pre => /^piso de reagente/.test(ultGatilho) ? ultGatilho : pre + ultGatilho; // v7.3: 'reabastecendo (piso de reagente: Black pearl 0 < 100)'
+  let ultCompra = 0; // unidades da última compra
   const comprar = async (npc, id, qtd, essencial = false) => { // v8.4 S4: essencial (bandagem/munição/reagente) para a reserva das virtudes
     const abrirNpcs = async () => { if (q('[data-npc]')) return; const f = qa('button.chrome-familia').find(b => /^(Town|Cidade)/i.test(b.innerText.trim())); f?.click(); await sleep(400); qa('button.chrome-icon').find(b => /^NPCs?$/i.test(b.innerText.trim()))?.click(); await sleep(900); };
     await abrirNpcs();
@@ -919,7 +977,10 @@
     const porReserva = pisoOuro > (+cfg.ouroMinimo || 0);
     if (ouro < pisoOuro) { if (porReserva && ouro >= (+cfg.ouroMinimo || 0)) { log(`${id}: guardo o ouro das virtudes (${ouro} gp, reserva ${pisoOuro} gp com Compassion/Spirituality pendentes): não compro este item agora`); return 'reserva'; }
       log(`ouro abaixo do mínimo (${ouro} gp): sem compras`); return 'sem-ouro'; }
-    if (cel.classList.contains('is-locked')) { log(`${id}: bloqueado nessa loja`); return false; }
+    if (cel.classList.contains('is-locked')) { /* v8.9: bloqueado (Alchemy do alquimista, nível...): lê o motivo no detalhe do item (o clique só seleciona) e não tenta de novo por 6 h com este personagem */
+      cel.click(); await sleep(500);
+      const mot = [...new Set(qa('.city-shop-gump .city-shop-detail [data-loja-requisito], .city-shop-gump .city-shop-detail .city-shop-hint').map(e => (e.textContent || '').trim()).filter(Boolean))].join('; ').slice(0, 160);
+      LS.set('falhaItem.' + id + '.' + nomePersonagem(), Date.now()); log(`${id}: bloqueado nessa loja (${mot || 'motivo não lido'}); não tento de novo por 6 h com ${nomePersonagem()}`); return false; }
     cel.click(); await sleep(500);
     const det = q('.city-shop-gump .city-shop-detail'); if (!det) return false;
     // não deixa a compra derrubar o ouro abaixo do mínimo
@@ -929,11 +990,13 @@
     if (qtd < 10) { log(`${id}: ouro não dá para comprar acima do ${porReserva ? 'da reserva das virtudes' : 'mínimo'}`); return porReserva ? 'reserva' : 'sem-ouro'; }
     det.querySelector('[data-loja-passo="zerar"]')?.click(); await sleep(150);
     let falta = qtd - 1;
-    for (const passo of [1000, 100, 10]) while (falta >= passo) { det.querySelector(`[data-loja-passo="${passo}"]`)?.click(); falta -= passo; await sleep(80); }
+    /* v8.9: poções só têm o passo +10 (o clique num +100 que não existe era contado como comprado); o resto vai no botão '+', de 1 em 1 */
+    for (const passo of [1000, 100, 10]) { const bp = () => det.querySelector(`[data-loja-passo="${passo}"]`); while (falta >= passo && bp()) { bp().click(); falta -= passo; await sleep(80); } }
+    { const mais = () => [...det.querySelectorAll('.city-shop-qty button')].find(x => (x.textContent || '').trim() === '+'); while (falta > 0 && falta < 10 && mais()) { mais().click(); falta--; await sleep(80); } }
     const b = det.querySelector('.city-shop-action'); if (!b || b.disabled) { log(`não deu para comprar ${id} (ouro?)`); return false; }
     if (!/^(Buy|Comprar)\b/i.test((b.innerText || b.textContent || '').trim())) { log(`loja de ${npc}: o botão de ação diz '${(b.innerText || b.textContent || '').trim().slice(0, 40)}', não 'Buy/Comprar': não clico (nunca vender)`); return false; } // v8.4 S3 (parte1 A4)
     b.click(); await sleep(1500);
-    LS.set('t.loja', Date.now()); /* v8.6 */ log(`comprou ${qtd - falta} ${id}`);
+    LS.set('t.loja', Date.now()); /* v8.6 */ ultCompra = qtd - falta; log(`comprou ${ultCompra} ${id}`);
     return true;
   };
 
@@ -1030,9 +1093,14 @@
     const sup = await lerSuprimentos();
     /* v8.4 S3 (parte1 A2): leitura de suprimentos vazia ou que falhou NUNCA vira 'estoque zero' (comprava 500 de cada reagente a cada ida à cidade): aborta, log 1x/h */
     if (!sup || !Object.keys(sup).length) { if (Date.now() - LS.get('t.logSupVazio', 0) > 36e5) { LS.set('t.logSupVazio', Date.now()); log(`reabastecer (${motivo}): não consegui ler os suprimentos (${sup ? 'painel vazio' : 'botão de suprimentos não encontrado'}): não compro nada`); } return false; }
-    const lista = zerado ? semRestockDoJogo(() => listaDeCompras(sup)) : listaDeCompras(sup);
+    /* v8.9 R-v89-2: o peso só aparece com a mochila aberta; sem ele não compra */
+    const verPeso = async () => { if (!pesoLegivel()) await abrirMochila(); if (pesoLegivel()) return true;
+      if (Date.now() - LS.get('t.logPesoIlegivel', 0) > 36e5) { LS.set('t.logPesoIlegivel', Date.now()); log(`reabastecer (${motivo}): peso da mochila ilegível: não compro`); } return false; };
+    if (!(await verPeso())) return false;
+    const planejar = (...a) => zerado ? semRestockDoJogo(() => listaDeCompras(...a)) : listaDeCompras(...a);
+    const lista = planejar(sup);
     if (!lista.length) return false;
-    if (zerado && ((sup[zerado.k]?.qtd ?? 0) > 0 || !lista.some(x => x.k === zerado.k))) return false; // v8.8: o jogo já repôs, ou não dá para comprar o item (peso): não sai à toa
+    if (zerado && (qtdSup(sup, zerado.k) > 0 || !lista.some(x => x.k === zerado.k))) return false; // v8.8: o jogo já repôs, ou não dá para comprar o item (peso): não sai à toa
     comprando = true;
     try {
       const estavaEmGrupo = emGrupo();
@@ -1041,7 +1109,18 @@
       await sairDaCacaEsperar();
       log(`reabastecendo (${motivo})`); LS.set('t.reab', Date.now()); diaContar(nomePersonagem(), 'reposicoes'); // v7.3: diário
       let falhou = false;
-      for (const it of lista) { const r = await comprar(it.npc, it.id, it.qtd, !!it.essencial); if (r === 'sem-ouro') break; if (r === false) falhou = true; }
+      /* v8.9 R-v89-2: um item por vez; antes de cada um relê o estoque e o peso e refaz a conta */
+      const feitos = new Set(); let pendente = 0;
+      for (;;) {
+        const agora = await lerSuprimentos(); if (!agora || !Object.keys(agora).length) { log('reabastecer: não consegui reler os suprimentos: paro de comprar'); break; }
+        if (!(await verPeso())) break;
+        const it = planejar(agora, pendente, feitos)[0]; if (!it) break;
+        feitos.add(it.k); const antes = pesoLegivel(), r = await comprar(it.npc, it.id, it.qtd, !!it.essencial);
+        if (r === 'sem-ouro') break; if (r === false) falhou = true;
+        if (r === true) { if (GREATER[it.k]?.[0]) feitos.add(GREATER[it.k][0]); /* mesma linha do painel, que demora a atualizar */
+          if (it.k === 'greaterIntelligencePotion') LS.set('compraInt.' + nomePersonagem(), { n: it.atual + ultCompra, t: Date.now() });
+          pendente = await conferirPeso(it, ultCompra, antes, pendente); }
+      }
       if (falhou) LS.set('t.falhaLoja', Date.now());
       if (cfg.reparar) await repararTudo();
       q('.city-shop-gump .gump-frame-close')?.click(); await sleep(300);
@@ -3412,7 +3491,9 @@
     version: VERSAO, // v5.9.21: lia '5.9.17' fixo; v7.1: VERSAO (compara cópias duplicadas)
     simularMorte: (monstro = 'gargoyle') => processarMorte(nomePersonagem(), monstro, '1.000', 0, 0, true), lerMortes: lerMortesLog, lerEquipamento: async () => { await lerEquipamento(); return resumoEquip(); },
     get cfg() { return cfg; },
-    set(n) { cfg = { ...cfg, ...n }; save(); log('config atualizada'); if (n && Object.prototype.hasOwnProperty.call(n, 'modoObservacao')) log(`v8.1: modo observação ${cfg.modoObservacao === false ? 'DESLIGADO: veto, perfis, pausa pós-morte e aprendizado por morte agem de verdade' : 'ligado: essas regras só registram [obs]'}`); },
+    set(n) { const estAntes = cfg.estoqueFixo, avisos = []; cfg = { ...cfg, ...n };
+      if (n && Object.prototype.hasOwnProperty.call(n, 'estoqueFixo')) { cfg.estoqueFixo = mesclarEstoque(estAntes, n.estoqueFixo, avisos); avisos.forEach(a => log(a)); } // v8.9 R-v89-1
+      save(); log('config atualizada'); if (n && Object.prototype.hasOwnProperty.call(n, 'modoObservacao')) log(`v8.1: modo observação ${cfg.modoObservacao === false ? 'DESLIGADO: veto, perfis, pausa pós-morte e aprendizado por morte agem de verdade' : 'ligado: essas regras só registram [obs]'}`); },
     start() { encerrado = false; if (!timer) { timer = TW.interval(tick, 5000); rapido = TW.interval(() => { const { h, m, s } = brt(); if ((HORAS_BOSS.includes((h + 1) % 24) && m === 59 && s >= 25) || (HORAS_BOSS.includes(h) && m === 0 && s < 40)) tick(); }, 1000); /* v8.4 B1: desde :59:25 */ log('ativo'); } }, // v7.1: 'ativo' só quando liga de fato (cópia duplicada religando não repete)
     async trocar(nome) { /* v6.2: __uoAuto.trocar('ZERO') sai do personagem atual e entra com o escolhido */ if (!nome) return 'informe o nome'; LS.set('forcar', nome); LS.set('ativo', nome); LS.set('ultimaTroca', Date.now()); log(`troca pedida pelo usuário: ${nome}`); try { await sairDaCacaEsperar(); } catch {} await sairDoPersonagem(); return 'ok'; },
     pausar() { LS.set('pausado', true); try { LS.set('pausaEstado', { t: Date.now(), cacando: !!cacando(), nome: nomePersonagem() }); } catch {} /* v7.7 */ log('pausado pelo usuário'); avisoPausaBoss(); badgePausado(); /* v8.5 */ },
@@ -3438,6 +3519,7 @@
   try { Object.defineProperty(window, '__uoAuto', { configurable: true, enumerable: true, get: () => apiAtiva,
     set: v => { if (v && v !== api && apiAtiva === api && cmpVer(String(v.version || '0'), VERSAO) < 0) { try { v.stop(); } catch {} log(`cópia antiga do script (v ${v.version}) tentou assumir: mantenho a v ${VERSAO} — remova a duplicada no Tampermonkey`); api.start(); return; } apiAtiva = v; } });
   } catch { window.__uoAuto = api; }
+  avisosEstoque.forEach(a => log(a)); // v8.9 R-v89-1
   if (cfgCorrompida) log(`ALERTA: configuração salva corrompida (${cfgCorrompida}): usei os padrões; o texto antigo ficou em uoAuto.cfg.corrompida`); // v8.4 H1
   try { limparNomesInvalidos(); } catch { /* v8.6 R-v86-1 */ }
   window.__uoAuto.start();

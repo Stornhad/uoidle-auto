@@ -9,11 +9,12 @@ https://raw.githubusercontent.com/Stornhad/uoidle-auto/main/uoidle-auto.user.js
 
 Ou cole o arquivo inteiro no lugar do script instalado no Tampermonkey e salve. Mantenha uma cópia só por navegador.
 
-## Regras atuais (v8.8)
+## Regras atuais (v8.9)
 - **Boss do Doom Gauntlet**: entra em todos (00, 04, 08, 12, 16 e 20h, horário de Brasília). Entrar é livre e dá ouro e XP; o ticket de cada boss vai para a metade de cima em dano. Só o Dark Father (00h) pede 5 tickets, gastos ao entrar.
 - **Quem vai ao boss**: o personagem de maior nível com energia, ou o que fica melhor colocado em dano (`bossPorDesempenho`, com 3 ou mais bosses registrados). `personagemGauntlet: 'Nome'` fixa um.
 - **Virtudes**: Compassion, Spirituality, Honesty, Justice e Valor, nessa ordem. Valor só em quem pode ir ao boss. Só a falta de Compassion/Spirituality deixa a caçada conservadora.
 - **Dificuldade**: escolhida só ao abrir a caçada; nunca muda com ela em andamento.
+- **Reabastecimento por quantidade fixa** (`estoqueFixo`): completa até a meta e só sai abaixo do gatilho. Padrões (meta / gatilho): reagentes mais usados (Blood moss, Mandrake root, Nightshade, Black pearl) 2000 / 100, os outros 1500 / 100, bandagem 150 / 40, flecha e bolt 1000 / 250, Greater Mana 250 / 100, Greater Intelligence, Agility e Strength 60 / 15 (mago só Intelligence), outras poções 15 / 4. A compra relê estoque e peso a cada item e só pede o que cabe no peso livre, na ordem: reagentes, munição, bandagem, Greater Mana, poções de atributo, outras poções. Mudar um item: `__uoAuto.set({ estoqueFixo: { arrow: { meta: 800, gatilho: 200 } } })`.
 - **Conta VIP**: não sai da caçada para comprar nem para coletar; o jogo repõe (marque os itens em Hunting bot > VIP auto restock) e o script só sai para comprar se um item essencial ficar zerado por mais de 10 min (`vipNaoSaiParaReabastecer: false` desliga).
 - **Grupo escolhido por você** é mantido. O script nunca vende, solta ou destrói itens, não usa o banco e não distribui pontos.
 

@@ -69,12 +69,13 @@ const L=(w,k)=>w.localStorage.getItem('uoAuto.'+k);const LOG=w=>L(w,'log')||'';
   w=mk({corpo:pesoBar(200,380)+'<p>Mochila cheia ou pesada demais</p>'}); t('texto velho com peso já abaixo de 90%: ignorado', w.__uoAuto._peso().pesado===false);
   /* restock sem pesado funciona (prova que o [] acima é da trava) */
   w=mk({corpo:pesoBar(100,380),pre:w=>w.localStorage.setItem('uoAuto.consumo.Stornhad',JSON.stringify({ult:null,taxa:{garlic:10}}))});
-  let l=w.__uoAuto._compras({garlic:{qtd:0}}); t('sem trava: compra garlic até o mínimo (500) (v7.3: + piso dos outros reagentes do mago)', l.find(x=>x.id==='garlic')?.qtd===500 && l.filter(x=>x.piso).length===7);
+  const REAG8=['blackPearl','mandrakeRoot','sulfurousAsh','bloodMoss','nightshade','spidersSilk','garlic','ginseng'];
+  let l=w.__uoAuto._compras({garlic:{qtd:0}}); t('sem trava: compra os 8 reagentes do mago dentro do peso livre (v8.9)', REAG8.every(k=>l.some(x=>x.k===k&&x.qtd>=150)) && l.reduce((a,x)=>a+x.qtd*x.pesoUn,0)<=223);
   w.localStorage.setItem('uoAuto.pesado.Stornhad',String(Date.now())); t('com pesado.<nome> marcado: nada de compras', w.__uoAuto._compras({garlic:{qtd:0}}).length===0);
   w.localStorage.setItem('uoAuto.pesado.Stornhad',String(Date.now()-31*60e3)); t('marca com 31 min: vencida, volta a comprar', w.__uoAuto._compras({garlic:{qtd:0}}).some(x=>x.id==='garlic'));
-  /* reagente mínimo com a mochila quase cheia: limitado pelo peso livre (folga 15%) */
+  /* meta fixa com a mochila quase cheia: limitado pelo peso livre (folga 15%) */
   w=mk({corpo:pesoBar(318,380),pre:w=>w.localStorage.setItem('uoAuto.consumo.Stornhad',JSON.stringify({ult:null,taxa:{garlic:10,ginseng:10}}))});
-  l=w.__uoAuto._compras({garlic:{qtd:0},ginseng:{qtd:0}}); t('reagenteMinimo não passa do peso livre (323-318=5 -> 25 de cada)', l.length===2 && l.every(x=>x.qtd===25));
+  { const tem=Object.fromEntries(['blackPearl','mandrakeRoot','sulfurousAsh','bloodMoss','nightshade','spidersSilk'].map(k=>[k,{qtd:2000}])); l=w.__uoAuto._compras({...tem,garlic:{qtd:0},ginseng:{qtd:0}}); } t('a compra não passa do peso livre (323-318=5 -> 25 de cada)', l.length===2 && l.every(x=>x.qtd===25));
   w=mk({corpo:pesoBar(330,380),pre:w=>w.localStorage.setItem('uoAuto.consumo.Stornhad',JSON.stringify({ult:null,taxa:{garlic:10}}))});
   t('acima de 85%: nenhuma compra de reagente', w.__uoAuto._compras({garlic:{qtd:0}}).length===0);
   /* rotação: personagem pesado fica fora da escolha */
