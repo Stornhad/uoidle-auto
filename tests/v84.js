@@ -4,6 +4,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'));
 const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'));
+const API85=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8')); // v8.5: versões seguintes podem ADICIONAR chaves (em tests/api-v85.json)
 /* mesmo harness da tests/v83.js: hm = hora BRT simulada (hh:mm[:ss]); corpo = HTML extra; chars; cfg salva; ls = chaves uoAuto.* gravadas antes; pre(w) antes do script;
    energia = texto do tempo de energia do retrato; semDono = não grava o selo de outra aba (o tick desta aba age) */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
@@ -38,12 +39,12 @@ const semCom=s=>s.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/.*$/gm,'');
 
 (async()=>{let ok=0,bad=0;const t=(n,c)=>{c?ok++:bad++;console.log((c?'OK  ':'FALHA ')+n)};
   /* ---------- 0) versão, API, CHANGELOG ---------- */
-  t('@version 8.4 e constante interna 8.4', /^\/\/ @version\s+8\.4$/m.test(code) && /GM_info\?\.script\?\.version\) \|\| '8\.4';/.test(code));
-  t("CHANGELOG com '## v8.4 (20/12)' no topo", /^## (v[\d.]+ \(\d+\/\d+\))/m.exec(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8'))[1]==='v8.4 (20/12)');
+  t('@version 8.4+ e constante interna igual (v8.5: aceita versões seguintes)', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.4;})());
+  t('CHANGELOG com o bloco v8.4 (v8.5: pode haver versões mais novas no topo)', /^## v8\.4 \(20\/12\)/m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
   { const w=mk();const u=w.__uoAuto,keys=Object.keys(u);
-    t('__uoAuto.version 8.4', u.version==='8.4');
+    t('__uoAuto.version 8.4+', +u.version>=8.4);
     t('API da v8.3 intacta (todas as chaves de tests/api-v83.json)', API83.every(k=>keys.includes(k)));
-    t('API = tests/api-v84.json (novas: _podeTeleportar, _quietoBoss, _vetoFixo…)', keys.slice().sort().join()===API84.slice().sort().join() && ['_podeTeleportar','_voltarAoGrupo','_quietoBoss','_vetoFixo','_sairDoGrupo','_energiaMin','_ticketsDF','_usaBandagem','_comprar'].every(k=>typeof u[k]==='function')); u.stop(); }
+    t('API = tests/api-v84.json (novas: _podeTeleportar, _quietoBoss, _vetoFixo…)', API84.every(k=>keys.includes(k)) && keys.every(k=>API84.includes(k)||API85.includes(k)) && ['_podeTeleportar','_voltarAoGrupo','_quietoBoss','_vetoFixo','_sairDoGrupo','_energiaMin','_ticketsDF','_usaBandagem','_comprar'].every(k=>typeof u[k]==='function')); u.stop(); }
 
   /* ---------- B1) saída da caçada às :59:25; caçando não gasta tentativas; Entrar desligado; 1 clique a cada 2 s ---------- */
   { const w=mk({chars:CH,hm:'15:59:30',corpo:entrar+cacando});const u=w.__uoAuto;
@@ -312,7 +313,7 @@ const semCom=s=>s.replace(/\/\*[\s\S]*?\*\//g,'').replace(/\/\/.*$/gm,'');
 
   /* ---------- H1) configuração corrompida; mapa de timers do worker ---------- */
   { const w=mk({cfg:'{"boss":true,"margem'});const u=w.__uoAuto;
-    t('H1 cfg corrompida: o script carrega com os padrões e registra ALERTA', u.version==='8.4' && u.cfg.boss===true && u.cfg.modoObservacao===true && /ALERTA: configuração salva corrompida/.test(LOG(w)) && L(w,'cfg.corrompida')==='{"boss":true,"margem'); u.stop(); }
+    t('H1 cfg corrompida: o script carrega com os padrões e registra ALERTA', +u.version>=8.4 && u.cfg.boss===true && u.cfg.modoObservacao===true && /ALERTA: configuração salva corrompida/.test(LOG(w)) && L(w,'cfg.corrompida')==='{"boss":true,"margem'); u.stop(); }
   t('H1 worker apaga o timer que disparou e o cancelado', /setTimeout\(\(\)=>\{delete t\[d\.i\];postMessage\(d\.i\)\},d\.ms\)/.test(code) && /clearInterval\(t\[d\.i\]\);delete t\[d\.i\];/.test(code));
 
   /* ---------- H2) código morto removido ---------- */
