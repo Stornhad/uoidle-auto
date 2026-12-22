@@ -5,7 +5,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API81=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v81.json'),'utf8'));
 const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8'));
-const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8'))); // v8.3: versões seguintes podem ADICIONAR chaves; v8.4: + tests/api-v84.json
+const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v87.json'),'utf8')))); // v8.3: versões seguintes podem ADICIONAR chaves; v8.4: + tests/api-v84.json
 /* mesmo harness da tests/v77.js: hm = hora BRT simulada; corpo = HTML extra; chars = personagens; cfg = config salva */
 const mk=({nome='MagoMerDin',nivel=68,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,pre=null}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;

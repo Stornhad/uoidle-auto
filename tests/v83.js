@@ -5,7 +5,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API82=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v82.json'),'utf8'));
 const API83=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v83.json'),'utf8'));
-const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8'))) /* v8.5 */; // v8.4: versões seguintes podem ADICIONAR chaves (em tests/api-v84.json)
+const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'))).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')).concat(JSON.parse(fs.readFileSync(path.join(__dirname,'api-v87.json'),'utf8')))) /* v8.5 */; // v8.4: versões seguintes podem ADICIONAR chaves (em tests/api-v84.json)
 /* mesmo harness da tests/v82.js: hm = hora BRT simulada; corpo = HTML extra; chars = personagens; cfg = config salva; ls = chaves uoAuto.* gravadas antes */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">10h 0min</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -124,7 +124,7 @@ const CH=[{nome:'Stornhad',nivel:95,classe:'mage'},{nome:'Elentari',nivel:80,cla
   { const w=mk({hm:'15:10',corpo:painel()});const u=w.__uoAuto;
     u._lerTickets();const tk=J(w,'tickets',{}).Stornhad||{};
     t('lerTickets sem [data-boss-df-tickets]: df = 4 do painel e porHora gravado', tk.df===4 && JSON.stringify(tk.porHora)===JSON.stringify({4:1,8:5,12:1,16:0,20:1}) && tk.tPorHora>0);
-    t("linha informativa 'tickets de boss de Stornhad: faltam 1 (16:00)…Dark Father às 00:00 com 4/5' (não é ALERTA)", /tickets de boss de Stornhad: faltam 1 \(16:00\); entrar nesse boss dá o ticket\. Dark Father às 00:00 com 4\/5/.test(LOG(w)) && !/ALERTA/.test(LOG(w)));
+    t("linha informativa 'tickets de boss de Stornhad: faltam 1 (16:00)…Dark Father às 00:00 com 4/5' (não é ALERTA)", /tickets de boss de Stornhad: faltam 1 \(16:00\); o ticket vai para a metade de cima em dano\. Dark Father às 00:00 com 4\/5/.test(LOG(w)) && !/ALERTA/.test(LOG(w)));
     u._lerTickets();t('…1x/h por personagem', N(w,/tickets de boss de Stornhad/g)===1);
     S(w,'t.ticketsFaltam.Stornhad',Date.now()-61*60e3);u._lerTickets();t('…depois de 1 h repete', N(w,/tickets de boss de Stornhad/g)===2); u.stop(); }
   { const w=mk({corpo:painel('00:00 5/5 04:00 1 08:00 2 12:00 1 16:00 1 20:00 1')});w.__uoAuto._lerTickets();
