@@ -4,6 +4,26 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.6 (22/12)
+
+Achados de 21-22/12: a Elentari (machado) comprou 3.472 flechas em 5 min com o consumo de outro personagem; pedidos ao grupo dela repetidos a cada 5 min; dois personagens
+entraram no boss das 08h e não receberam ticket, sem pista do motivo. Mudanças marcadas com `v8.6` no script.
+
+- **R-v86-1 nome inválido**: texto de carregamento ('in world', 'Placing...', 'Colocando...', 'Reading the map', 'Lendo o mapa') ou nome fora de letras/dígitos com 3 a 20 caracteres vale como
+  'sem personagem': nada é gravado por personagem e sai `ignorando nome inválido ("..."): carregando` 1x/h. Nome com espaço ou hífen vale se já for conhecido (tela de personagens, `meus`, `amigos`).
+  Na carga, as chaves `uoAuto.*` de nome inválido são apagadas e contadas no log; nome desconhecido com espaço ou hífen não é apagado.
+- **R-v86-2 munição**: flecha só com arco na mão, bolt só com besta. Outra arma, ou arma ainda não lida = não compra, não é essencial e o aviso do jogo é ignorado.
+- **R-v86-3 teto de consumo** (por hora): munição 3000, poções e bandagem 600, reagentes 1500, outros 2000. Acima disso, ou queda de mais de 90% em menos de 10 min sem compra/reparo, a medição
+  do item é descartada (`consumo absurdo descartado`, 1x/h por item). Valores absurdos já gravados são limitados ao teto; a compra usa a taxa limitada (os estoques mínimos continuam).
+- **R-v86-4 pedidos a personagem seu**: quem não aceitou fica 20 min sem pedidos (`cfg.liderRuimMeuMin`), 40 min no 3º não aceite seguido em 1 h. Vale também para grupo parado há 5 min, para grupo 1/6
+  visto por mais de 10 min sem ninguém entrar e para o 'juntar meus personagens'. Entrar no grupo zera a sequência. Líder escolhido por você ou herdado nunca é ignorado (também os de fora).
+- **R-v86-5 tela de vitória**: o texto é lido antes de fechar (`boss: tela de vitória: ...`, até 400 caracteres) e guardado em `uoAuto.bossVitoria.<nome>` (até 1500; `__uoAuto.bossVitoria()`).
+- **R-v86-6 aviso de pausa**: o selo vermelho (hh:50 a hh:05) tem 'retomar agora' clicável. O script continua sem retomar sozinho.
+- **R-v86-7 resumo por boss**: `boss HH:00: entrou sim, mortes n, reentradas n, ticket ?` depois de 'boss terminou'; o ticket sai depois em `boss HH:00: ticket recebido/não subiu`.
+- **R-v86-9 ticket que não subiu**: o alerta traz também o painel lido antes de entrar e o texto da tela de vitória desse boss. Nenhuma decisão de entrada mudou.
+
+API `window.__uoAuto`: mesmas chaves da v8.5 e novas `bossVitoria`, `_municaoInutil`, `_taxas`, `_meuIgnorado`, `_nome` (lista em tests/api-v86.json).
+
 ## v8.5 (21/12)
 
 Achados de 21/12: Stornhad morreu no Terathan easy que o 'dificuldade ao vivo' subiu para pesadelo; 4 bosses perdidos por pausa manual, 1 por jogo travado no carregamento e

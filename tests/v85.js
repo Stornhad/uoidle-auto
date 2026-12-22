@@ -4,6 +4,7 @@ const {JSDOM,VirtualConsole}=require('jsdom');const fs=require('fs');const path=
 const code=fs.readFileSync(process.env.UOAUTO_SRC||path.join(__dirname,'..','uoidle-auto.user.js'),'utf8');
 const API84=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v84.json'),'utf8'));
 const API85=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v85.json'),'utf8'));
+const API86=JSON.parse(fs.readFileSync(path.join(__dirname,'api-v86.json'),'utf8')); // v8.6: versões seguintes podem ADICIONAR chaves (em tests/api-v86.json)
 /* mesmo harness da tests/v84.js (hm = hora BRT simulada; semDono = o tick desta aba age); w.niveis = cliques em .hunt-nivel */
 const mk=({nome='Stornhad',nivel=95,classe='mage',chars=null,hm='10:30',corpo='',cfg=null,ls={},pre=null,energia='10h 0min',semDono=false}={})=>{
   const dom=new JSDOM(`<body><div><div class="chrome-portrait-wrap">${nivel}</div>\n${nome}\n${classe} · x</div><div class="chrome-id-boss">boss</div><span class="chrome-id-energia-tempo">${energia}</span>${corpo}</body>`,{url:'https://uoidle.com/jogar',runScripts:'outside-only',virtualConsole:new VirtualConsole()});const w=dom.window;
@@ -35,7 +36,7 @@ const selo=w=>w.document.getElementById('uoauto-badge');const vermelho=w=>/170, 
   /* ---------- 0) versão, API, CHANGELOG ---------- */
   t('@version 8.5+ e constante interna igual', (()=>{const a=(code.match(/^\/\/ @version\s+(\d+\.\d+)$/m)||[])[1],b=(code.match(/GM_info\?\.script\?\.version\) \|\| '(\d+\.\d+)';/)||[])[1];return !!a&&a===b&&+a>=8.5;})());
   t('CHANGELOG com o bloco v8.5', /^## v8\.5 \(21\/12\)/m.test(fs.readFileSync(path.join(__dirname,'..','CHANGELOG.md'),'utf8')));
-  { const w=mk(),ks=Object.keys(w.__uoAuto);t('API da v8.4 intacta e igual a tests/api-v85.json', API84.every(k=>ks.includes(k)) && ks.slice().sort().join()===API85.slice().sort().join()); w.__uoAuto.stop(); }
+  { const w=mk(),ks=Object.keys(w.__uoAuto);t('API da v8.4 intacta e igual a tests/api-v85.json', API84.every(k=>ks.includes(k)) && API85.every(k=>ks.includes(k)) && ks.every(k=>API85.includes(k)||API86.includes(k))); w.__uoAuto.stop(); }
 
   /* ---------- 1) veto de dificuldade com a caçada em andamento ---------- */
   const best=x=>x.localStorage.setItem('uoAuto.bestiario',JSON.stringify({ts:Date.now(),dados:{TERATHANS:fam,...Object.fromEntries([...Array(10)].map((_,i)=>['F'+i,{card:null,criaturas:[]}]))}})); // 10+ famílias: bestiário pronto, o tick segue
