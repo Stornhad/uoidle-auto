@@ -15,8 +15,8 @@ Pedido: as saídas para comprar eram medidas por peso e consumo; agora cada item
 - **Reagentes mais usados**: Blood moss, Mandrake root, Nightshade e Black pearl; em conta sem VIP com consumo medido, os de 100/h ou mais (ou os 4 maiores).
   A taxa de consumo subestima em conta VIP com restock do jogo (ele repõe durante a caça e esconde a queda), por isso não é usada ali.
 - **R-v89-2 compra**: quantidade = meta − estoque, a partir de 10 unidades; o consumo medido não muda a quantidade. Um item por vez, relendo estoque e peso antes de cada um; só pede o que cabe no peso
-  livre. Prioridade: reagentes; munição da arma e bandagem; Greater Mana; poções de atributo; outras poções. Se o grupo não couber inteiro, o espaço é dividido na proporção do que falta a cada item, e cada
-  essencial recebe ao menos o que leva a 2x o gatilho, se couber.
+  livre. Ordem do espaço: 1) reagentes, munição da arma e bandagem até 2x o gatilho; 2) Greater Mana; 3) o resto dos reagentes, munição e bandagem, na proporção do que falta a cada um;
+  4) poções de atributo; 5) outras poções. A Greater Mana passa à frente porque o mago bebe ~127/h e a mana acaba antes dos reagentes.
   O que não couber: `reabastecer: <item> não coube: faltam N de peso` (1x/30 min). Peso ilegível ou mochila pesada: não compra. `peso por unidade medido: <item> <x>` sai 1x por item e personagem.
   Só mago compra reagente. O painel do jogo omite itens zerados: bandagem ou poção ausente agora vale 0 (antes a bandagem zerada não era comprada).
 - **Compra de poções**: a loja só tem o passo +10 para poções; o script contava cliques em +100 e +1000 que não existem. Corrigido, e o resto é completado de 1 em 1.

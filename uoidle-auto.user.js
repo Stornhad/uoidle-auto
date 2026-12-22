@@ -879,11 +879,11 @@
     return new Set(ks.filter(k => lojaDe(k) && estoqueDe(k) && !jogoCuida(k) && !falhouNaLoja(k)));
   };
   const pesoLegivel = () => { const pz = peso(); return pz && pz.max > 0 && Number.isFinite(pz.atual) ? pz : null; };
-  /* v8.9 R-v89-2 COMPRA POR META FIXA: qtd = meta - estoque, em unidades, só a partir de 10; o consumo medido não muda a quantidade. Peso (máximo - folga - atual): as faixas são atendidas em
-     ordem (reagentes; munição e bandagem; Greater Mana; poções de atributo; outras poções). Quando a faixa não cabe inteira, o espaço é dividido na proporção do que falta a cada item, e cada
-     essencial recebe ao menos o que leva a 2x o gatilho, se couber (também guardado para a faixa essencial seguinte): o mago nunca fica com 2 reagentes cheios e 6 zerados.
+  /* v8.9 R-v89-2 COMPRA POR META FIXA: qtd = meta - estoque, em unidades, só a partir de 10; o consumo medido não muda a quantidade. Peso (máximo - folga - atual), nesta ordem:
+     1) mínimo dos essenciais (reagentes, munição, bandagem): 2x o gatilho, ou o espaço dividido entre eles se não couber; 2) Greater Mana (o mago bebe ~127/h: a mana acaba antes dos reagentes);
+     3) o resto dos essenciais, na proporção do que falta a cada um; 4) poções de atributo; 5) outras poções. A ida à loja segue a ordem de itensUsados (essenciais, mana, atributo, outras).
      pesoExtra = peso comprado que a tela ainda não mostrou; feitos = itens já tentados nesta ida. */
-  const faixaCompra = k => ehReagente(k) ? 0 : /^(arrow|bolt|bandage)$/.test(k) ? 1 : k === 'greaterManaPotion' ? 2 : /^greater/.test(k) ? 3 : 4;
+  const faixaCompra = k => lojaDe(k)[3] || k === 'bandage' ? 0 : k === 'greaterManaPotion' ? 1 : /^greater/.test(k) ? 2 : 3;
   /* divide 'livre' (peso) entre os itens da faixa: Map item -> peso */
   const dividirPeso = (itens, livre) => {
     const soma = (l, f) => l.reduce((a, x) => a + f(x), 0), falta = x => x.quer * x.pesoUn, minimos = soma(itens, x => x.min);
@@ -897,10 +897,11 @@
     const itens = [...itensUsados(sup)].filter(k => !feitos.has(k)).map(k => { const [npc, id, pesoUn, ess] = lojaDe(k), { meta, gatilho } = estoqueDe(k), atual = qtdSup(sup, k), quer = meta - atual, essencial = ess || k === 'bandage';
       return { k, npc, id, pesoUn, essencial, atual, quer, gatilho, faixa: faixaCompra(k), min: essencial ? Math.max(0, Math.min(quer, 2 * gatilho - atual)) * pesoUn : 0 }; }).filter(x => x.quer >= 10);
     let livre = Math.max(0, pz.max * (1 - cfg.folgaPeso) - pz.atual - pesoExtra);
-    const l = [], minDe = xs => xs.reduce((a, x) => a + x.min, 0);
-    for (const fx of [0, 1, 2, 3, 4]) {
-      const daFaixa = itens.filter(x => x.faixa === fx), aqui = minDe(daFaixa), depois = minDe(itens.filter(x => x.faixa > fx));
-      const parte = dividirPeso(daFaixa, Math.max(livre - depois, aqui + depois > 0 ? livre * aqui / (aqui + depois) : 0));
+    const l = [], minimos = itens.reduce((a, x) => a + x.min, 0), mana = itens.find(x => x.faixa === 1);
+    const paraMana = mana ? Math.min(mana.quer, Math.floor((livre - minimos) / mana.pesoUn + 1e-6)) : 0;
+    const guardaMana = paraMana >= 10 ? paraMana * mana.pesoUn : 0; // guardado antes de encher os essenciais acima do mínimo
+    for (const fx of [0, 1, 2, 3]) {
+      const daFaixa = itens.filter(x => x.faixa === fx), parte = dividirPeso(daFaixa, fx === 0 ? livre - guardaMana : livre);
       for (const x of daFaixa) { const { k, npc, id, pesoUn, essencial, atual, quer, gatilho } = x; let qtd = Math.min(quer, Math.floor(parte.get(x) / pesoUn + 1e-6));
         // bandagem garantida (é o que mantém vivo): abaixo do gatilho usa também a folga do loot, sem chegar à marca de mochila pesada (95%)
         if (k === 'bandage' && qtd < 10 && atual < gatilho) qtd = Math.min(quer, Math.floor((pz.max * 0.94 - pz.atual - pesoExtra) / pesoUn + 1e-6));

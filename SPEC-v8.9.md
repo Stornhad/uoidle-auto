@@ -56,7 +56,7 @@ Commit na v5.8-dev (sem push) e hand-back curto: mudanças por item, resultados,
 - Greater Mana 250/100, todas as classes. Greater Intelligence 20/5, todas; Greater Agility e Strength 20/5, menos mago (as Greater duram 30 min, texto do cliente).
 - Compra (R-v89-2): estoque lido na hora; um item por vez, relendo o peso; só o que cabe no peso livre. Prioridade: reagentes (mais usados primeiro), munição, bandagem; Greater Mana; poções de atributo;
   outras poções. Item que não couber: log 1x/30 min com o peso que falta. Peso ilegível ou mochila pesada: não compra. Peso por unidade medido: log 1x por item e personagem.
-- Dentro da mesma faixa o espaço é dividido na proporção da falta, com mínimo de 2x o gatilho para os essenciais.
+- Ordem final do peso (substitui a prioridade acima): mínimos essenciais (2x o gatilho); Greater Mana; resto dos essenciais na proporção da falta; poções de atributo; poções comuns.
 - Aviso do VIP só abaixo de gatilho/4 ou zerado.
 - Item bloqueado na loja: `falhaItem` (6 h) e log do motivo.
 - A taxa de consumo subestima em conta VIP com restock do jogo: não usada ali para escolher os mais usados.
