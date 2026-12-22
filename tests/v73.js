@@ -81,26 +81,25 @@ const ligarVirt=(w,estado,custo=25000)=>{const d=w.document;w.compradas=[];let a
   w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380),pre:w=>w.localStorage.setItem('uoAuto.consumo.MagoMerDin',JSON.stringify({ult:null,taxa:{blackPearl:0.001,mandrakeRoot:0,sulfurousAsh:0}}))});
   let sup=SUP({blackPearl:0,mandrakeRoot:0,sulfurousAsh:0});
   r=w.__uoAuto._precisaRepor(sup,true);
-  t('mago com Black pearl/Mandrake/Sulfurous ash em 0 e taxa ~0: dispara', r.r===true && r.g==='piso de reagente: Black pearl 0 < 200, Mandrake root 0 < 200, Sulfurous ash 0 < 200');
-  let l=w.__uoAuto._compras(sup); t('lista de compras: Mandrake/Sulfurous ash até o piso (200); Black pearl (taxa > 0) até o mínimo (500)', ['mandrake','sulfurousash'].every(id=>l.find(x=>x.id===id)?.qtd===200 && l.find(x=>x.id===id).piso) && l.find(x=>x.id==='blackpearl')?.qtd===500);
+  t('mago com Black pearl/Mandrake/Sulfurous ash em 0 e taxa ~0: dispara', r.r===true && r.g==='piso de reagente: Black pearl 0 < 100, Mandrake root 0 < 100, Sulfurous ash 0 < 100');
+  let l=w.__uoAuto._compras(sup); t('lista de compras: os três zerados comprados, com ou sem taxa, dentro do peso livre (v8.9)', ['mandrake','sulfurousash','blackpearl'].every(id=>l.find(x=>x.id===id)?.qtd>=200) && l.reduce((a,x)=>a+x.qtd*x.pesoUn,0)<=223);
   r=w.__uoAuto._precisaRepor(sup,true); t('mesmo item não puxa de novo em 30 min (sem loop)', r.r===false);
   w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380)}); sup=SUP({blackPearl:0}); delete sup.blackPearl;
-  r=w.__uoAuto._precisaRepor(sup,true); t('reagente ausente do painel conta como 0', r.r===true && /Black pearl 0 < 200/.test(r.g));
+  r=w.__uoAuto._precisaRepor(sup,true); t('reagente ausente do painel conta como 0', r.r===true && /Black pearl 0 < 100/.test(r.g));
   w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380)}); r=w.__uoAuto._precisaRepor({...SUP(),spiderSilk:{qtd:0}},true); t('nome com outra grafia (spiderSilk 500 x spidersSilk) é reconhecido', r.r===false && w.__uoAuto._abaixoPiso({...SUP({spidersSilk:0}),}).length===1 && w.__uoAuto._abaixoPiso((()=>{const s=SUP();delete s.spidersSilk;s.spiderSilk={qtd:500};return s;})()).length===0);
   w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(263,380)}); r=w.__uoAuto._precisaRepor(SUP({blackPearl:0}),true);
-  t('peso livre 60 de 160: piso reduzido a 75', w.__uoAuto._pisoReag()===75 && /Black pearl 0 < 75/.test(r.g));
-  w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(370,380)}); r=w.__uoAuto._precisaRepor(SUP({blackPearl:0}),true);
+  t('v8.9: peso livre 60 de 160: o piso não cai (100)', w.__uoAuto._pisoReag()===100 && /Black pearl 0 < 100/.test(r.g));
+  w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(370,380)}); w.__uoAuto._peso(); r=w.__uoAuto._precisaRepor(SUP({blackPearl:0}),true);
   t('mochila pesada: piso zero, nada de compra', r.r===false && w.__uoAuto._pisoReag()===0 && w.__uoAuto._compras(SUP({blackPearl:0})).length===0);
-  w=mk({nome:'Elentari',classe:'warrior',corpo:pesoBar(100,380)}); t('guerreiro: sem piso de reagente', w.__uoAuto._pisoReag()===0 && w.__uoAuto._precisaRepor(SUP({blackPearl:0}),true).r===false);
-  w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380)}); w.__uoAuto.set({reagPiso:0}); t('cfg.reagPiso 0 desliga', w.__uoAuto._precisaRepor(SUP({blackPearl:0}),true).r===false);
-  w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380),pre:w=>w.localStorage.setItem('uoAuto.t.reab',String(Date.now()-5*60e3))}); t('reabastecido há 5 min: piso espera (sem loop)', w.__uoAuto._precisaRepor(SUP({blackPearl:0}),true).r===false);
+  w=mk({nome:'Elentari',classe:'warrior',corpo:pesoBar(100,380)}); t('guerreiro: sem piso de reagente', w.__uoAuto._pisoReag()===0 && w.__uoAuto._precisaRepor({...SUP({blackPearl:0}),bandage:{qtd:150}},true).r===false);
+  w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380),pre:w=>w.localStorage.setItem('uoAuto.t.reab',String(Date.now()-5*60e3))}); t('v8.9: reabastecido há 5 min: só volta abaixo da metade do gatilho, e uma vez só (sem loop)', w.__uoAuto._precisaRepor(SUP({blackPearl:60}),true).r===false && w.__uoAuto._precisaRepor(SUP({blackPearl:49}),true).r===true && w.__uoAuto._precisaRepor(SUP({blackPearl:49}),true).r===false);
   /* reabastecer: log com o gatilho do piso e contagem no diário (loja sem o item: falha rápida) */
   const supDom=o=>`<button class="chrome-suprimentos-botao" aria-expanded="true">Sup</button>${Object.entries(o).map(([k,v])=>`<div data-suprimento="${k}" data-qtd="${v}"></div>`).join('')}`;
   w=mk({nome:'MagoMerDin',nivel:30,corpo:pesoBar(100,380)+supDom({blackPearl:0,mandrakeRoot:500,sulfurousAsh:500,bloodMoss:500,nightshade:500,spidersSilk:500,garlic:500,ginseng:500})+'<div data-npc="reagents"></div><div class="city-shop-gump"><div data-loja-item="garlic">g</div></div>'});
   w.__uoAuto.set({reparar:false}); r=w.__uoAuto._motivoReab(SUP({blackPearl:0}),true);
-  t('motivo do reabastecimento é o próprio gatilho do piso', r==='piso de reagente: Black pearl 0 < 200');
+  t('motivo do reabastecimento é o próprio gatilho do piso', r==='piso de reagente: Black pearl 0 < 100');
   w.localStorage.removeItem('uoAuto.pisoGat.MagoMerDin'); await w.__uoAuto._reabastecer(r);
-  t('log "reabastecendo (piso de reagente: Black pearl 0 < 200)" e reposição no diário', /reabastecendo \(piso de reagente: Black pearl 0 < 200\)/.test(LOG(w)) && J(w,'dia.'+hoje()).chars.MagoMerDin.reposicoes===1);
+  t('log "reabastecendo (piso de reagente: Black pearl 0 < 100)" e reposição no diário', /reabastecendo \(piso de reagente: Black pearl 0 < 100\)/.test(LOG(w)) && J(w,'dia.'+hoje()).chars.MagoMerDin.reposicoes===1);
 
   /* ---------- 3) disjuntor de grupo próprio parado ---------- */
   const partyProprio=`<div class="gump-frame party-gump">Party\nGrupo público\n<button class="party-sair">Leave</button><div class="party-slot-card is-lead"><strong class="friends-nome">[SA2] MagoMerDin ★</strong></div>\nslot vazio</div>`;

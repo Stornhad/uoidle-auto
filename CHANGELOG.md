@@ -4,6 +4,33 @@ Histórico de mudanças do userscript, do mais recente para o mais antigo. Até 
 na v7.9 foi movido para cá sem alteração (cada bloco abaixo é o comentário original, copiado na íntegra). Comentários `/* vX.Y ... */`
 espalhados pelo código continuam no script, junto do trecho que explicam.
 
+## v8.9 (22/12)
+
+Pedido: as saídas para comprar eram medidas por peso e consumo; agora cada item tem uma quantidade fixa. Mudanças marcadas com `v8.9` no script.
+
+- **R-v89-1 `estoqueFixo`**: por item, `meta` (unidades depois de comprar) e `gatilho` (abaixo disto sai para comprar). Padrões (meta / gatilho): `reagenteMaisUsado` 2000 / 100, `reagente` 1500 / 100,
+  bandagem 150 / 40, flecha e bolt 1000 / 250, `greaterManaPotion` 250 / 100 (todas as classes), `greaterIntelligencePotion` 20 / 5 (todas), `greaterAgilityPotion` e `greaterStrengthPotion` 20 / 5
+  (menos mago), poções comuns de cura, antídoto, vigor e mana 15 / 4. `__uoAuto.set({ estoqueFixo: { arrow: { meta: 800, gatilho: 200 } } })` muda só esse item (dá para passar só um campo).
+  Valor inválido volta ao padrão do item, com aviso no log.
+- **Reagentes mais usados**: Blood moss, Mandrake root, Nightshade e Black pearl; em conta sem VIP com consumo medido, os de 100/h ou mais (ou os 4 maiores).
+  A taxa de consumo subestima em conta VIP com restock do jogo (ele repõe durante a caça e esconde a queda), por isso não é usada ali.
+- **R-v89-2 compra**: quantidade = meta − estoque, a partir de 10 unidades; o consumo medido não muda a quantidade. Um item por vez, relendo estoque e peso antes de cada um; só pede o que cabe no peso
+  livre. Ordem do espaço: 1) reagentes, munição da arma e bandagem até 2x o gatilho; 2) Greater Mana; 3) o resto dos reagentes, munição e bandagem, na proporção do que falta a cada um;
+  4) poções de atributo; 5) outras poções. A Greater Mana passa à frente porque o mago bebe ~127/h e a mana acaba antes dos reagentes.
+  O que não couber: `reabastecer: <item> não coube: faltam N de peso` (1x/30 min). Peso ilegível ou mochila pesada: não compra. `peso por unidade medido: <item> <x>` sai 1x por item e personagem.
+  Só mago compra reagente. O painel do jogo omite itens zerados: bandagem ou poção ausente agora vale 0 (antes a bandagem zerada não era comprada).
+- **Compra de poções**: a loja só tem o passo +10 para poções; o script contava cliques em +100 e +1000 que não existem. Corrigido, e o resto é completado de 1 em 1.
+- **Poções de atributo**: 20 unidades dão cerca de 10 h de caça por tipo. Fonte, texto do cliente do jogo (`alchemist.dica`, en.json linha 8298): 'At Alchemy 30.0 he unlocks the lesser potions; each 0.1 more
+  costs gold. Strength, agility and intelligence last 10 min, the greater ones 30 min.' A Greater pode pedir mais Alchemy do alquimista.
+- **Item bloqueado na loja** (ex.: falta Alchemy): o motivo vai para o log e o personagem fica 6 h sem tentar.
+- **R-v89-3 gatilho**: abaixo do `gatilho`, em unidades. O piso de reagente do mago é fixo (não cai com o peso livre; 0 com a mochila pesada). O aviso 'pouco' do jogo só vale com menos da metade
+  da meta. Nos 20 min depois de comprar, só volta abaixo da metade do gatilho. Poções não tiram do grupo: são compradas em qualquer ida e, sozinhas, só puxam fora do grupo (1x/30 min por poção).
+  Conta VIP: o aviso 'acabando' só sai abaixo de 1/4 do gatilho (reagente 25, munição 62, bandagem 10) ou em zero, porque o restock do jogo mantém ~50 de cada reagente.
+  Continuam: menos de 30 de munição da arma puxa sempre, 30 min por reagente, 6 h por item que a loja não tem, e as regras do VIP (v8.8).
+- **R-v89-4 auditoria**: saíram da configuração `horasEstoque`, `reagenteMinimo`, `reagPiso` e `reagenteGatilho` (valores salvos são ignorados).
+
+API `window.__uoAuto`: mesmas chaves da v8.8 (tests/api-v89.json).
+
 ## v8.8 (22/12)
 
 Pedido: a conta VIP não precisa sair da caçada para comprar nem para coletar. O jogo tem o 'VIP auto restock' (Hunting bot), que repõe o que você marcou lá sem sair da caçada.

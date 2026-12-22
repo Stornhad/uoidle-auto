@@ -62,10 +62,10 @@ const lfg=(...cs)=>`<div class="gump-frame hunt-gump" data-hunt-abas="1"><button
   /* ---------- 2) munição ---------- */
   for(const [arma,arrow,bolt] of [['Composite Bow',true,false],['Arco longo',true,false],['Heavy Crossbow',false,true],['Besta pesada',false,true],['Axe of the Heavens',false,false],['Katana / Shield',false,false],['Gnarled staff',false,false],['',false,false]]){
     const w=mk({...EL,corpo:mochila(50,500),ls:{...(arma?{'arma.Elentari':arma}:{}),'consumo.Elentari':{ult:null,taxa:{arrow:700,bolt:700}}}});const u=w.__uoAuto;
-    const cs=u._compras({arrow:{qtd:100},bolt:{qtd:100}}).map(x=>x.k), rA=u._precisaRepor({arrow:{qtd:40,pouco:true},bolt:{qtd:9999}},true).r, rB=u._precisaRepor({bolt:{qtd:40,pouco:true},arrow:{qtd:9999}},true).r;
+    const cs=u._compras({arrow:{qtd:100},bolt:{qtd:100}}).map(x=>x.k), rA=u._precisaRepor({arrow:{qtd:40,pouco:true},bolt:{qtd:9999},bandage:{qtd:150}},true).r, rB=u._precisaRepor({bolt:{qtd:40,pouco:true},arrow:{qtd:9999},bandage:{qtd:150}},true).r;
     t(`2 arma "${arma||'desconhecida'}": arrow ${arrow?'sim':'não'}, bolt ${bolt?'sim':'não'} (inútil, compra e aviso do jogo)`, u._municaoInutil('arrow')===!arrow && u._municaoInutil('bolt')===!bolt && cs.includes('arrow')===arrow && cs.includes('bolt')===bolt && rA===arrow && rB===bolt); u.stop(); }
   { const w=mk({...EL,ls:{'arma.Elentari':'Axe of the Heavens'}});t('2 outros itens não são munição', !w.__uoAuto._municaoInutil('bandage') && !w.__uoAuto._municaoInutil('garlic')); w.__uoAuto.stop(); }
-  { const w=mk({...EL,corpo:mochila(50,500),ls:{'arma.Elentari':'Crossbow','consumo.Elentari':{ult:null,taxa:{arrow:400}}}});const c=w.__uoAuto._compras({arrow:{qtd:0},bolt:{qtd:0}});t('2 trocou arco por besta: bolts herdam a taxa das flechas (v5.9.18)', c.length===1 && c[0].k==='bolt' && c[0].qtd===1600); w.__uoAuto.stop(); }
+  { const w=mk({...EL,corpo:mochila(50,500),ls:{'arma.Elentari':'Crossbow','consumo.Elentari':{ult:null,taxa:{arrow:400}}}});const c=w.__uoAuto._compras({arrow:{qtd:0},bolt:{qtd:0}}).filter(x=>/arrow|bolt/.test(x.k));t('2 trocou arco por besta: compra bolts sem consumo medido deles (v5.9.18; v8.9: até a meta 1000)', c.length===1 && c[0].k==='bolt' && c[0].qtd===1000); w.__uoAuto.stop(); }
 
   /* ---------- 3) teto de consumo ---------- */
   const mede=(k,q0,q1,min,ls={})=>{const w=mk({...EL,corpo:caca('facil'),ls:{'arma.Elentari':'Bow',...ls}});const u=w.__uoAuto,av=relogio(w);u._consumo({[k]:{qtd:q0}});av(min*MIN);if(w.antes2)w.antes2();u._consumo({[k]:{qtd:q1}});w.c=J(w,'consumo.Elentari');u.stop();return w;};
@@ -78,7 +78,7 @@ const lfg=(...cs)=>`<div class="gump-frame hunt-gump" data-hunt-abas="1"><button
   { const w=mk({...EL,corpo:caca('facil')});const u=w.__uoAuto,av=relogio(w);for(let i=0;i<4;i++){u._consumo({arrow:{qtd:9000}});av(5*MIN);u._consumo({arrow:{qtd:5000}});av(5*MIN);}const a=N(w,/absurdo/g);av(61*MIN);u._consumo({arrow:{qtd:9000}});av(5*MIN);u._consumo({arrow:{qtd:5000}});t('3 log 1x/hora por item', a===1 && N(w,/absurdo/g)===2); u.stop(); }
   { const w=mk({...EL,corpo:mochila(0,9000)+caca('facil'),ls:{'arma.Elentari':'Bow','consumo.Elentari':{ult:null,uso:{arrow:Date.now()},pico:{arrow:21747},taxa:{arrow:8145,healPotion:5000}}}});const u=w.__uoAuto;
     const c=Object.fromEntries(u._compras({arrow:{qtd:0},healPotion:{qtd:0}}).map(x=>[x.k,x.qtd]));
-    t('3 taxa absurda já gravada: a compra usa no máximo teto x horasEstoque', c.arrow===12000 && c.healPotion===2400 && u._taxas().arrow===3000);
+    t('3 taxa absurda já gravada: limitada ao teto; a compra fica na meta fixa (v8.9)', c.arrow===1000 && c.healPotion===15 && u._taxas().arrow===3000);
     u._consumo({arrow:{qtd:500}});t('3 …e o registro é corrigido na próxima leitura', J(w,'consumo.Elentari').taxa.arrow===3000 && J(w,'consumo.Elentari').pico.arrow===3000); u.stop(); }
 
   /* ---------- 4) pedidos a personagem meu ---------- */
